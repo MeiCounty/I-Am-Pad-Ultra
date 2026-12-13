@@ -252,14 +252,15 @@ test("usesDexKitCache distinguishes DexKit hosts from no-cache hosts", async () 
   assert.equal(ui.ctx.usesDexKitCache("com.tencent.mm", ""), true);
   assert.equal(ui.ctx.usesDexKitCache("com.alibaba.android.rimet", ""), true);
   assert.equal(ui.ctx.usesDexKitCache("com.alibaba.dingtalk.global", ""), true);
-  assert.equal(ui.ctx.usesDexKitCache("com.xunmeng.pinduoduo", ""), true);
   assert.equal(ui.ctx.usesDexKitCache("com.zwfw.YueZhengYi", ""), true);
   assert.equal(ui.ctx.usesDexKitCache("com.tencent.weworklocal", ""), true);
   assert.equal(ui.ctx.usesDexKitCache("com.tencent.mobileqq", ""), false);
   assert.equal(ui.ctx.usesDexKitCache("com.tencent.tim", ""), false);
+  assert.equal(ui.ctx.usesDexKitCache("com.xunmeng.pinduoduo", ""), false);
   assert.equal(ui.ctx.usesDexKitCache("com.tencent.wework", ""), false);
   assert.equal(ui.ctx.usesDexKitCache("com.xingin.xhs", ""), false);
   assert.equal(ui.ctx.usesDexKitCache("com.custom.app", "qq"), false);
+  assert.equal(ui.ctx.usesDexKitCache("com.custom.app", "pdd"), false);
   assert.equal(ui.ctx.usesDexKitCache("com.custom.app", "nodexkit"), false);
 });
 

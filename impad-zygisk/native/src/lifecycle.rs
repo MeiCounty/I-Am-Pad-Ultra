@@ -1,7 +1,7 @@
 // lifecycle — Zygisk module lifecycle callbacks
 //
 // Implements the three specialization hooks called by the Zygisk framework:
-// `preAppSpecialize` (user-app pre-filter + scope.conf + QQ multi-brand COW / DEX & native preload),
+// `preAppSpecialize` (user-app pre-filter + scope.conf + QQ / PDD COW / DEX & native preload),
 // `postAppSpecialize` (InMemoryDexClassLoader + RegisterNatives + ZygiskEntry), and
 // `preServerSpecialize` (dlclose — module does not inject into system_server).
 
@@ -151,7 +151,7 @@ fn dex_name_order(name: &str) -> Option<u32> {
 enum HostKind {
     QqCow,
     WeChat,
-    Pdd,
+    PddCow,
     NoDexKit,
     Generic,
 }
@@ -216,7 +216,7 @@ fn infer_host_kind(root: &str, adapter: Option<&str>) -> HostKind {
             return HostKind::WeChat;
         }
         if hint.eq_ignore_ascii_case("pdd") {
-            return HostKind::Pdd;
+            return HostKind::PddCow;
         }
         if hint.eq_ignore_ascii_case("nodexkit") {
             return HostKind::NoDexKit;
@@ -232,7 +232,7 @@ fn infer_host_kind(root: &str, adapter: Option<&str>) -> HostKind {
     } else if matches_package_family(root, "com.tencent.mm") {
         HostKind::WeChat
     } else if matches_package_family(root, "com.xunmeng.pinduoduo") {
-        HostKind::Pdd
+        HostKind::PddCow
     } else if matches_package_family(root, "com.tencent.wework")
         || matches_package_family(root, "com.xingin.xhs")
     {
@@ -243,7 +243,7 @@ fn infer_host_kind(root: &str, adapter: Option<&str>) -> HostKind {
 }
 
 fn uses_pad_prop_cow(kind: HostKind) -> bool {
-    kind == HostKind::QqCow
+    matches!(kind, HostKind::QqCow | HostKind::PddCow)
 }
 
 fn should_skip_subprocess(kind: HostKind, root: &str, nice_name: &str) -> bool {
@@ -252,13 +252,12 @@ fn should_skip_subprocess(kind: HostKind, root: &str, nice_name: &str) -> bool {
     }
     match kind {
         HostKind::WeChat => nice_name.strip_prefix(root) != Some(":push"),
-        HostKind::Pdd => true,
         _ => false,
     }
 }
 
 fn host_uses_dexkit(kind: HostKind) -> bool {
-    matches!(kind, HostKind::WeChat | HostKind::Pdd | HostKind::Generic)
+    matches!(kind, HostKind::WeChat | HostKind::Generic)
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -450,6 +449,10 @@ fn qq_needs_hook_fallback(
     !char_ok
 }
 
+fn pdd_needs_hook_fallback(char_ok: bool) -> bool {
+    !char_ok
+}
+
 #[cfg(target_os = "android")]
 unsafe fn probe_vivo_ft_device_type(env: *mut RawJNIEnv) -> Option<String> {
     if env.is_null() {
@@ -560,68 +563,89 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         #[cfg(target_os = "android")]
         {
             use crate::prop_cow::CowOverrideResult;
-            let brand = read_system_prop(c"ro.product.brand");
-            let manufacturer = read_system_prop(c"ro.product.manufacturer");
-
-            let char_res = crate::prop_cow::override_property_cow(
-                c"ro.build.characteristics",
-                "tablet",
-                |v| v.contains("tablet"),
-            );
-            let fold_res = crate::prop_cow::override_property_cow(
-                c"persist.sys.muiltdisplay_type",
-                "0",
-                |v| v != "2",
-            );
-            let zui_res = crate::prop_cow::override_property_cow(
-                c"ro.config.zui.devicetype",
-                "PAD",
-                |v| v.eq_ignore_ascii_case("PAD") || v.eq_ignore_ascii_case("PAD_WITH_SIM"),
-            );
-            let vivo_res = crate::prop_cow::override_property_cow(
-                c"ro.vivo.device.type",
-                "tablet",
-                |v| v.eq_ignore_ascii_case("tablet"),
-            );
-
             let is_ok = |r: CowOverrideResult| {
                 matches!(
                     r,
                     CowOverrideResult::Updated | CowOverrideResult::AlreadySatisfied
                 )
             };
-            let vivo_is_vendor = brand.trim().eq_ignore_ascii_case("vivo")
-                || brand.trim().eq_ignore_ascii_case("iqoo")
-                || manufacturer.trim().eq_ignore_ascii_case("vivo")
-                || manufacturer.trim().eq_ignore_ascii_case("iqoo");
-            let ft_device_type = if is_ok(vivo_res) && vivo_is_vendor {
-                probe_vivo_ft_device_type(module.env)
-            } else {
-                None
-            };
-            let vivo_runtime_ok = is_ok(vivo_res)
-                && ft_device_type
-                    .as_deref()
-                    .is_none_or(|v| v.eq_ignore_ascii_case("tablet"));
 
-            if !qq_needs_hook_fallback(
-                &brand,
-                &manufacturer,
-                is_ok(char_res),
-                is_ok(zui_res),
-                vivo_runtime_ok,
-                fold_res == CowOverrideResult::Failed,
-            ) {
-                logi!(
-                    "Zygisk: {root} zero-hook COW ({nice_name}, brand={brand}, mfg={manufacturer}) \
-                     char={char_res:?} muiltdisplay={fold_res:?} zui={zui_res:?} vivo={vivo_res:?} vivo_rt={vivo_runtime_ok}"
-                );
-                (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
-                return;
+            match host_kind {
+                HostKind::QqCow => {
+                    let brand = read_system_prop(c"ro.product.brand");
+                    let manufacturer = read_system_prop(c"ro.product.manufacturer");
+
+                    let char_res = crate::prop_cow::override_property_cow(
+                        c"ro.build.characteristics",
+                        "tablet",
+                        |v| v.contains("tablet"),
+                    );
+                    let fold_res = crate::prop_cow::override_property_cow(
+                        c"persist.sys.muiltdisplay_type",
+                        "0",
+                        |v| v != "2",
+                    );
+                    let zui_res = crate::prop_cow::override_property_cow(
+                        c"ro.config.zui.devicetype",
+                        "PAD",
+                        |v| v.eq_ignore_ascii_case("PAD") || v.eq_ignore_ascii_case("PAD_WITH_SIM"),
+                    );
+                    let vivo_res = crate::prop_cow::override_property_cow(
+                        c"ro.vivo.device.type",
+                        "tablet",
+                        |v| v.eq_ignore_ascii_case("tablet"),
+                    );
+
+                    let vivo_is_vendor = brand.trim().eq_ignore_ascii_case("vivo")
+                        || brand.trim().eq_ignore_ascii_case("iqoo")
+                        || manufacturer.trim().eq_ignore_ascii_case("vivo")
+                        || manufacturer.trim().eq_ignore_ascii_case("iqoo");
+                    let ft_device_type = if is_ok(vivo_res) && vivo_is_vendor {
+                        probe_vivo_ft_device_type(module.env)
+                    } else {
+                        None
+                    };
+                    let vivo_runtime_ok = is_ok(vivo_res)
+                        && ft_device_type
+                            .as_deref()
+                            .is_none_or(|v| v.eq_ignore_ascii_case("tablet"));
+
+                    if !qq_needs_hook_fallback(
+                        &brand,
+                        &manufacturer,
+                        is_ok(char_res),
+                        is_ok(zui_res),
+                        vivo_runtime_ok,
+                        fold_res == CowOverrideResult::Failed,
+                    ) {
+                        logi!(
+                            "Zygisk: {root} zero-hook COW ({nice_name}, brand={brand}, mfg={manufacturer}) \
+                             char={char_res:?} muiltdisplay={fold_res:?} zui={zui_res:?} vivo={vivo_res:?} vivo_rt={vivo_runtime_ok}"
+                        );
+                        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+                        return;
+                    }
+                    logi!(
+                        "Zygisk: {root} ({nice_name}, brand={brand}, mfg={manufacturer}, vivo_rt={vivo_runtime_ok}) enabling system-API hook fallback"
+                    );
+                }
+                HostKind::PddCow => {
+                    let char_res = crate::prop_cow::override_property_cow(
+                        c"ro.build.characteristics",
+                        "tablet",
+                        |v| v.contains("tablet"),
+                    );
+                    if !pdd_needs_hook_fallback(is_ok(char_res)) {
+                        logi!("Zygisk: {root} zero-hook COW ({nice_name}) char={char_res:?}");
+                        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+                        return;
+                    }
+                    logi!(
+                        "Zygisk: {root} ({nice_name}) COW char={char_res:?}; enabling system-API hook fallback"
+                    );
+                }
+                _ => {}
             }
-            logi!(
-                "Zygisk: {root} ({nice_name}, brand={brand}, mfg={manufacturer}, vivo_rt={vivo_runtime_ok}) enabling system-API hook fallback"
-            );
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -1080,11 +1104,27 @@ mod tests {
     }
 
     #[test]
-    fn pad_prop_cow_targets_qq_tim_and_qq_clones() {
+    fn pad_prop_cow_targets_qq_tim_pdd_and_clones() {
         assert!(uses_pad_prop_cow(infer_host_kind("com.tencent.mobileqq", None)));
         assert!(uses_pad_prop_cow(infer_host_kind("com.tencent.tim", None)));
         assert!(uses_pad_prop_cow(infer_host_kind("com.tencent.mobileqq2", None)));
         assert!(uses_pad_prop_cow(infer_host_kind("com.arbitrary.app", Some("qq"))));
+        assert_eq!(
+            infer_host_kind("com.xunmeng.pinduoduo", None),
+            HostKind::PddCow
+        );
+        assert_eq!(
+            infer_host_kind("com.xunmeng.pinduoduo2", None),
+            HostKind::PddCow
+        );
+        assert_eq!(
+            infer_host_kind("com.arbitrary.app", Some("pdd")),
+            HostKind::PddCow
+        );
+        assert!(uses_pad_prop_cow(HostKind::PddCow));
+        assert!(!host_uses_dexkit(HostKind::PddCow));
+        assert!(!pdd_needs_hook_fallback(true));
+        assert!(pdd_needs_hook_fallback(false));
         assert!(!uses_pad_prop_cow(infer_host_kind("com.tencent.mm", None)));
         assert!(!uses_pad_prop_cow(infer_host_kind("com.tencent.wework", None)));
         assert!(!host_uses_dexkit(infer_host_kind("com.tencent.wework", None)));
@@ -1119,12 +1159,12 @@ mod tests {
             "com.clone.wx:tools"
         ));
         assert!(!should_skip_subprocess(
-            HostKind::Pdd,
+            HostKind::PddCow,
             "com.xunmeng.pinduoduo",
             "com.xunmeng.pinduoduo"
         ));
-        assert!(should_skip_subprocess(
-            HostKind::Pdd,
+        assert!(!should_skip_subprocess(
+            HostKind::PddCow,
             "com.xunmeng.pinduoduo",
             "com.xunmeng.pinduoduo:titan"
         ));
@@ -1137,6 +1177,7 @@ mod tests {
         assert!(host_uses_dexkit(HostKind::Generic));
         assert!(!host_uses_dexkit(HostKind::NoDexKit));
         assert!(!host_uses_dexkit(HostKind::QqCow));
+        assert!(!host_uses_dexkit(HostKind::PddCow));
     }
 
     #[test]

@@ -359,3 +359,31 @@ Java_io_github_ezta23x_impadultra_core_PropCowNative_nativeApplyPadProperties(
 
     return mask;
 }
+
+__attribute__((visibility("default")))
+JNIEXPORT jboolean JNICALL
+Java_io_github_ezta23x_impadultra_core_PropCowNative_nativeApplyTabletCharacteristics(
+    JNIEnv *env,
+    jclass clazz
+) {
+    (void)env;
+    (void)clazz;
+
+    pthread_mutex_lock(&g_cow_lock);
+    cow_result_t char_res = override_property_cow(
+        "ro.build.characteristics",
+        "tablet",
+        is_already_tablet_substr
+    );
+    pthread_mutex_unlock(&g_cow_lock);
+
+    bool ok = is_cow_ok(char_res);
+    __android_log_print(
+        ANDROID_LOG_INFO,
+        LOG_TAG,
+        "COW characteristics ok=%d (char=%d)",
+        ok ? 1 : 0,
+        (int)char_res
+    );
+    return ok ? JNI_TRUE : JNI_FALSE;
+}

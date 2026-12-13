@@ -658,10 +658,11 @@
 
     function usesDexKitCache(pkg, hint) {
       const h = (hint || "").trim().toLowerCase();
-      if (h === "qq" || h === "nodexkit") return false;
+      if (h === "qq" || h === "pdd" || h === "nodexkit") return false;
       if (
         matchesPackageFamily(pkg, "com.tencent.mobileqq") ||
         matchesPackageFamily(pkg, "com.tencent.tim") ||
+        matchesPackageFamily(pkg, "com.xunmeng.pinduoduo") ||
         matchesPackageFamily(pkg, "com.tencent.wework") ||
         matchesPackageFamily(pkg, "com.xingin.xhs")
       ) {

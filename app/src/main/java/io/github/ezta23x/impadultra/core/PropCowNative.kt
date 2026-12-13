@@ -7,8 +7,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Per-process Bionic Copy-On-Write property helper for LSPosed mode.
  *
- * Mirrors the Zygisk native `prop_cow` logic so QQ / TIM can avoid `SystemProperties`
- * ART hooks on mainstream devices while keeping Java fallback for OEM feature getters.
+ * Mirrors the Zygisk native `prop_cow` logic so QQ / TIM and Pinduoduo can avoid
+ * `SystemProperties` ART hooks on mainstream devices while keeping Java fallback
+ * for OEM feature getters or ROMs without matching property slots.
  */
 @Keep
 internal object PropCowNative {
@@ -63,6 +64,13 @@ internal object PropCowNative {
         )
     }
 
+    fun applyTabletCharacteristics(): Boolean {
+        if (!ensureLoaded()) {
+            return false
+        }
+        return runCatching { nativeApplyTabletCharacteristics() }.getOrDefault(false)
+    }
+
     private fun ensureLoaded(): Boolean {
         if (libraryLoaded.get()) return true
         synchronized(loadLock) {
@@ -81,4 +89,7 @@ internal object PropCowNative {
 
     @JvmStatic
     private external fun nativeApplyPadProperties(): Int
+
+    @JvmStatic
+    private external fun nativeApplyTabletCharacteristics(): Boolean
 }

@@ -1,6 +1,7 @@
 package io.github.ezta23x.impadultra
 
 import android.os.Process
+import android.util.Log
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.ProcessResolver
 import io.github.ezta23x.impadultra.hook.CustomWeWorkHooker
@@ -48,7 +49,17 @@ class HookEntrance : XposedModule() {
         if (runCatching { Process.isIsolated() }.getOrDefault(false)) {
             return
         }
-        val hooker = findHooker(param) ?: return
+        val hooker = findHooker(param) ?: run {
+            val processName = ProcessResolver.resolve(moduleProcessName)
+            runCatching {
+                log(
+                    Log.INFO,
+                    BuildConfig.APPLICATION_ID,
+                    "No matching adapter for ${param.packageName} (process=${processName ?: "unknown"})",
+                )
+            }
+            return
+        }
         if (!activatedHookers.add(hooker.name)) {
             return
         }

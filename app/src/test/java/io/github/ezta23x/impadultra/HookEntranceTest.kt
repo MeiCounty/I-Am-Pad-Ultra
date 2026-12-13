@@ -1,5 +1,6 @@
 package io.github.ezta23x.impadultra
 
+import android.util.Log
 import io.github.ezta23x.impadultra.hook.CustomWeWorkHooker
 import io.github.ezta23x.impadultra.hook.DingTalkHooker
 import io.github.ezta23x.impadultra.hook.PddHooker
@@ -7,6 +8,8 @@ import io.github.ezta23x.impadultra.hook.QqHooker
 import io.github.ezta23x.impadultra.hook.WeChatHooker
 import io.github.ezta23x.impadultra.hook.WeWorkHooker
 import io.github.ezta23x.impadultra.hook.XhsHooker
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedInterfaceWrapper
 import io.github.libxposed.api.XposedModuleInterface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -215,6 +218,51 @@ class HookEntranceTest {
             entrance.findHooker(
                 fakePackageParam("com.example.unrelated", SyntheticClassLoader("com.example.MainActivity")),
             ),
+        )
+    }
+
+    @Test
+    fun onPackageReady_logsInfoWhenNoAdapterMatchesAndHandlesDetachedFrameworkSafely() {
+        val logged = mutableListOf<Triple<Int, String?, String>>()
+        val fakeFramework = Proxy.newProxyInstance(
+            XposedInterface::class.java.classLoader,
+            arrayOf(XposedInterface::class.java),
+        ) { _, method, args ->
+            if (method.name == "log" && args != null && args.size >= 3) {
+                logged += Triple(args[0] as Int, args[1] as String?, args[2] as String)
+                Unit
+            } else {
+                null
+            }
+        } as XposedInterface
+
+        val entrance = HookEntrance()
+        (entrance as XposedInterfaceWrapper).attachFramework(fakeFramework)
+        val loadedParam = Proxy.newProxyInstance(
+            XposedModuleInterface.ModuleLoadedParam::class.java.classLoader,
+            arrayOf(XposedModuleInterface.ModuleLoadedParam::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "getProcessName" -> "com.example.unrelated"
+                "isSystemServer" -> false
+                else -> null
+            }
+        } as XposedModuleInterface.ModuleLoadedParam
+        entrance.onModuleLoaded(loadedParam)
+        entrance.onPackageReady(
+            fakePackageParam("com.example.unrelated", SyntheticClassLoader("com.example.MainActivity")),
+        )
+
+        assertEquals(1, logged.size)
+        assertEquals(Log.INFO, logged[0].first)
+        assertEquals(BuildConfig.APPLICATION_ID, logged[0].second)
+        assertTrue(logged[0].third.contains("No matching adapter for com.example.unrelated"))
+        assertTrue(logged[0].third.contains("process=com.example.unrelated"))
+
+        // Without an attached framework, onPackageReady must still return safely without throwing.
+        val detached = HookEntrance()
+        detached.onPackageReady(
+            fakePackageParam("com.example.unrelated", SyntheticClassLoader("com.example.MainActivity")),
         )
     }
 }

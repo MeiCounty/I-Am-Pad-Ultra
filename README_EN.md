@@ -56,7 +56,7 @@ Download matching builds from [GitHub Releases](https://github.com/yocolus/I-Am-
 | :--- | :--- | :--- | :--- |
 | **QQ** | `com.tencent.mobileqq` | `9.3.90` | Zero-hook path on mainstream devices, cross-brand support |
 | **TIM** | `com.tencent.tim` | `4.1.0` | Shares QQ tablet co-login adapter |
-| **WeChat** | `com.tencent.mm` | `8.0.80` | Scoped to login/auth call chains; keeps `:push` stable |
+| **WeChat** | `com.tencent.mm` | `8.0.80` | Scopes spoofing to login/auth call chains via stack allowlist; keeps `:push` stable |
 | **WeCom** | `com.tencent.wework` | `5.0.13` | Tablet co-login |
 | **DingTalk** | `com.alibaba.android.rimet` / `com.alibaba.dingtalk.global` | `9.0.10` / `9.0.110` | Supports both Domestic and Global editions |
 | **Xiaohongshu** | `com.xingin.xhs` | `9.54.1` | Tablet co-login |
@@ -77,9 +77,9 @@ Download matching builds from [GitHub Releases](https://github.com/yocolus/I-Am-
 ## How It Works
 
 - **QQ / TIM**: Both Zygisk and LSPosed modes share process-local `/dev/__properties__` Copy-On-Write (COW) overrides for tablet detection properties so Native and Java reads match with zero method hooks. OPPO / OnePlus / realme / EEBBK devices automatically fall back to OEM system-feature hooks.
-- **WeChat**: Installs hooks after Tinker hot-patch class loading completes, restricting foldable spoofing by call-stack allowlist while adapting `:push` reconnection and skipping unrelated subprocesses.
+- **WeChat**: Installs hooks after Tinker hot-patch class loading completes, restricting foldable spoofing by call-stack allowlist (falling back gracefully if optional stack anchors are missing on an unknown version) while adapting `:push` reconnection and skipping unrelated subprocesses.
 - **WeCom / DingTalk / Xiaohongshu / Pinduoduo**: Resolves decision points via direct class lookup or `DexKit`, skipping auxiliary render, sandbox, and crash-reporting processes; Pinduoduo injects only the main process.
-- **Signature Cache**: Obfuscated method descriptors resolved by `DexKit` are persisted in host `code_cache` with cross-process locking and atomic replacement, automatically invalidating on app or hot-patch updates.
+- **Signature Cache**: Obfuscated method descriptors resolved by `DexKit` are persisted in host `code_cache` using best-effort cross-process file locking with atomic temp-file replacement, automatically invalidating on app or hot-patch updates.
 
 ---
 

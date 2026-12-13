@@ -318,9 +318,27 @@ fn parse_scope_conf(text: &str) -> Vec<ScopeEntry<'_>> {
         .collect()
 }
 
-fn resolve_enabled_host(root: &str, user_id: i32, conf_text: Option<&str>) -> Option<HostKind> {
-    match conf_text {
-        Some(text) => {
+const MAX_SCOPE_CONF_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ScopeConfRead {
+    Present(String),
+    Missing,
+    Error,
+}
+
+impl ScopeConfRead {
+    fn as_present(&self) -> Option<&str> {
+        match self {
+            ScopeConfRead::Present(text) => Some(text.as_str()),
+            ScopeConfRead::Missing | ScopeConfRead::Error => None,
+        }
+    }
+}
+
+fn resolve_enabled_host(root: &str, user_id: i32, conf: &ScopeConfRead) -> Option<HostKind> {
+    match conf {
+        ScopeConfRead::Present(text) => {
             let entries = parse_scope_conf(text);
             let matched = entries
                 .iter()
@@ -332,13 +350,14 @@ fn resolve_enabled_host(root: &str, user_id: i32, conf_text: Option<&str>) -> Op
                 });
             matched.map(|entry| infer_host_kind(root, entry.adapter))
         }
-        None => DEFAULT_ENABLED_ROOTS
+        ScopeConfRead::Missing => DEFAULT_ENABLED_ROOTS
             .contains(&root)
             .then(|| infer_host_kind(root, None)),
+        ScopeConfRead::Error => None,
     }
 }
 
-fn read_scope_conf(mod_fd: RawFd) -> Option<String> {
+fn read_scope_conf(mod_fd: RawFd) -> ScopeConfRead {
     let fd = unsafe {
         libc::openat(
             mod_fd,
@@ -348,14 +367,34 @@ fn read_scope_conf(mod_fd: RawFd) -> Option<String> {
     };
     if fd < 0 {
         let err = std::io::Error::last_os_error();
-        if err.raw_os_error() != Some(libc::ENOENT) {
-            logw!("Zygisk: openat scope.conf failed: {err}");
+        if err.raw_os_error() == Some(libc::ENOENT) {
+            return ScopeConfRead::Missing;
         }
-        return None;
+        logw!("Zygisk: openat scope.conf failed: {err}");
+        return ScopeConfRead::Error;
     }
+
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(fd, &mut st) } != 0
+        || (st.st_mode as u32 & libc::S_IFMT as u32) != libc::S_IFREG as u32
+    {
+        logw!("Zygisk: scope.conf is not a regular file; skipping");
+        unsafe { libc::close(fd) };
+        return ScopeConfRead::Error;
+    }
+    if st.st_size < 0 || (st.st_size as u64) > (MAX_SCOPE_CONF_BYTES as u64) {
+        logw!(
+            "Zygisk: scope.conf size ({}B) exceeds {}B limit; skipping",
+            st.st_size,
+            MAX_SCOPE_CONF_BYTES
+        );
+        unsafe { libc::close(fd) };
+        return ScopeConfRead::Error;
+    }
+
     let mut bytes = Vec::with_capacity(1024);
     let mut buf = [0u8; 1024];
-    while bytes.len() < 64 * 1024 {
+    loop {
         let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
         if n == 0 {
             break;
@@ -367,12 +406,21 @@ fn read_scope_conf(mod_fd: RawFd) -> Option<String> {
             }
             logw!("Zygisk: read scope.conf failed: {err}");
             unsafe { libc::close(fd) };
-            return None;
+            return ScopeConfRead::Error;
         }
-        bytes.extend_from_slice(&buf[..n as usize]);
+        let n_usize = n as usize;
+        if bytes.len().saturating_add(n_usize) > MAX_SCOPE_CONF_BYTES {
+            logw!(
+                "Zygisk: scope.conf exceeded {}B while reading; skipping",
+                MAX_SCOPE_CONF_BYTES
+            );
+            unsafe { libc::close(fd) };
+            return ScopeConfRead::Error;
+        }
+        bytes.extend_from_slice(&buf[..n_usize]);
     }
     unsafe { libc::close(fd) };
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    ScopeConfRead::Present(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn qq_needs_hook_fallback(
@@ -498,7 +546,7 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         return;
     }
     let scope_conf = read_scope_conf(raw_mod_fd);
-    let Some(host_kind) = resolve_enabled_host(root, user_id, scope_conf.as_deref()) else {
+    let Some(host_kind) = resolve_enabled_host(root, user_id, &scope_conf) else {
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
     };
@@ -625,7 +673,7 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
     module.dex_buffers = dex_bufs;
     module.data_dir = app_data_dir;
     module.process_name = nice_name;
-    module.diag_log = parse_diag_log_flag(scope_conf.as_deref());
+    module.diag_log = parse_diag_log_flag(scope_conf.as_present());
     module.enabled = true;
 }
 
@@ -716,7 +764,7 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
         module.env,
         entry_cls,
         c"init".as_ptr(),
-        c"(Ljava/lang/String;ZZ)V".as_ptr(),
+        c"(Ljava/lang/String;ZZ)Z".as_ptr(),
     );
     if init_mid.is_null() {
         loge!("Zygisk: ZygiskEntry.init method not found");
@@ -742,7 +790,7 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
 
     let j_dexkit_ok: libc::c_int = if dexkit_registered { 1 } else { 0 };
     let j_diag_log: libc::c_int = if module.diag_log { 1 } else { 0 };
-    ((*fns).v1_6.CallStaticVoidMethod)(
+    let init_ok = ((*fns).v1_6.CallStaticBooleanMethod)(
         module.env,
         entry_cls,
         init_mid,
@@ -750,11 +798,19 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
         j_dexkit_ok,
         j_diag_log,
     );
-    let failed = ((*fns).v1_6.ExceptionCheck)(module.env) != JNI_FALSE;
-    if failed {
+    let has_exc = ((*fns).v1_6.ExceptionCheck)(module.env) != JNI_FALSE;
+    let failed = has_exc || init_ok == JNI_FALSE;
+    if has_exc {
         ((*fns).v1_6.ExceptionDescribe)(module.env);
         ((*fns).v1_6.ExceptionClear)(module.env);
-        loge!("Zygisk: ZygiskEntry.init failed");
+        loge!("Zygisk: ZygiskEntry.init threw exception");
+    } else if init_ok == JNI_FALSE {
+        loge!(
+            "Zygisk: ZygiskEntry.init returned false for {} (dexkit={}, diag_log={})",
+            module.process_name,
+            dexkit_registered,
+            module.diag_log
+        );
     } else {
         logi!(
             "Zygisk: ZygiskEntry.init completed for {} (uid={}, user={}, dexkit={}, diag_log={})",
@@ -797,33 +853,95 @@ mod tests {
     }
 
     #[test]
-    fn default_scope_enables_only_qq() {
+    fn default_scope_enables_only_qq_on_missing_and_fails_closed_on_error() {
         assert_eq!(
-            resolve_enabled_host("com.tencent.mobileqq", 0, None),
+            resolve_enabled_host("com.tencent.mobileqq", 0, &ScopeConfRead::Missing),
             Some(HostKind::QqCow)
         );
-        assert_eq!(resolve_enabled_host("com.tencent.mm", 0, None), None);
-        assert_eq!(resolve_enabled_host("com.xingin.xhs", 0, None), None);
+        assert_eq!(
+            resolve_enabled_host("com.tencent.mm", 0, &ScopeConfRead::Missing),
+            None
+        );
+        assert_eq!(
+            resolve_enabled_host("com.xingin.xhs", 0, &ScopeConfRead::Missing),
+            None
+        );
+        // On I/O, permission, symlink, or oversized config error, fail closed (do not enable QQ).
+        assert_eq!(
+            resolve_enabled_host("com.tencent.mobileqq", 0, &ScopeConfRead::Error),
+            None
+        );
+        assert_eq!(
+            resolve_enabled_host("com.tencent.mm", 0, &ScopeConfRead::Error),
+            None
+        );
+    }
+
+    #[test]
+    fn read_scope_conf_distinguishes_missing_present_symlink_and_oversized() {
+        use std::ffi::CString;
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        let uniq = format!(
+            "impad_scope_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let dir = std::env::temp_dir().join(uniq);
+        fs::create_dir_all(&dir).unwrap();
+        let dir_c = CString::new(dir.to_str().unwrap()).unwrap();
+        let dir_fd = unsafe { libc::open(dir_c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY) };
+        assert!(dir_fd >= 0);
+
+        // 1. Missing file -> Missing
+        assert_eq!(read_scope_conf(dir_fd), ScopeConfRead::Missing);
+
+        // 2. Normal regular file -> Present
+        let conf_path = dir.join("scope.conf");
+        fs::write(&conf_path, "com.tencent.mm@0\n").unwrap();
+        assert_eq!(
+            read_scope_conf(dir_fd),
+            ScopeConfRead::Present("com.tencent.mm@0\n".to_string())
+        );
+
+        // 3. Oversized (> 64 KiB) -> Error
+        let big = vec![b'a'; MAX_SCOPE_CONF_BYTES + 1];
+        fs::write(&conf_path, &big).unwrap();
+        assert_eq!(read_scope_conf(dir_fd), ScopeConfRead::Error);
+
+        // 4. Symlink -> Error (O_NOFOLLOW)
+        fs::remove_file(&conf_path).unwrap();
+        let target = dir.join("real.conf");
+        fs::write(&target, "com.tencent.mobileqq@0\n").unwrap();
+        symlink(&target, &conf_path).unwrap();
+        assert_eq!(read_scope_conf(dir_fd), ScopeConfRead::Error);
+
+        unsafe { libc::close(dir_fd) };
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn explicit_empty_or_comment_scope_disables_all() {
-        let empty = "";
-        let comments = "# I'm Pad Ultra scope\n   # disabled all\n\n";
+        let empty = ScopeConfRead::Present(String::new());
+        let comments = ScopeConfRead::Present("# I'm Pad Ultra scope\n   # disabled all\n\n".to_string());
         assert_eq!(
-            resolve_enabled_host("com.tencent.mobileqq", 0, Some(empty)),
+            resolve_enabled_host("com.tencent.mobileqq", 0, &empty),
             None
         );
         assert_eq!(
-            resolve_enabled_host("com.tencent.mobileqq", 0, Some(comments)),
+            resolve_enabled_host("com.tencent.mobileqq", 0, &comments),
             None
         );
-        assert_eq!(resolve_enabled_host("com.tencent.mm", 0, Some(comments)), None);
+        assert_eq!(resolve_enabled_host("com.tencent.mm", 0, &comments), None);
     }
 
     #[test]
     fn custom_scope_parses_adapters_and_arbitrary_clones() {
-        let conf = concat!(
+        let conf = ScopeConfRead::Present(concat!(
             "  # enabled targets\n",
             " com.tencent.mobileqq \n\n",
             "com.xingin.xhs\n",
@@ -832,73 +950,73 @@ mod tests {
             "com.custom.wx=wechat\n",
             "com.custom.other\n",
             "# com.tencent.mm\n",
-        );
+        ).to_string());
         assert_eq!(
-            resolve_enabled_host("com.tencent.mobileqq", 0, Some(conf)),
+            resolve_enabled_host("com.tencent.mobileqq", 0, &conf),
             Some(HostKind::QqCow)
         );
         assert_eq!(
-            resolve_enabled_host("com.tencent.mobileqq", 999, Some(conf)),
+            resolve_enabled_host("com.tencent.mobileqq", 999, &conf),
             Some(HostKind::QqCow)
         );
         assert_eq!(
-            resolve_enabled_host("com.xingin.xhs", 0, Some(conf)),
+            resolve_enabled_host("com.xingin.xhs", 0, &conf),
             Some(HostKind::NoDexKit)
         );
         assert_eq!(
-            resolve_enabled_host("com.tencent.mm2", 0, Some(conf)),
+            resolve_enabled_host("com.tencent.mm2", 0, &conf),
             Some(HostKind::WeChat)
         );
         assert_eq!(
-            resolve_enabled_host("com.custom.qq", 0, Some(conf)),
+            resolve_enabled_host("com.custom.qq", 0, &conf),
             Some(HostKind::QqCow)
         );
         assert_eq!(
-            resolve_enabled_host("com.custom.wx", 0, Some(conf)),
+            resolve_enabled_host("com.custom.wx", 0, &conf),
             Some(HostKind::WeChat)
         );
         assert_eq!(
-            resolve_enabled_host("com.custom.other", 0, Some(conf)),
+            resolve_enabled_host("com.custom.other", 0, &conf),
             Some(HostKind::Generic)
         );
-        assert_eq!(resolve_enabled_host("com.tencent.mm", 0, Some(conf)), None);
-        assert_eq!(resolve_enabled_host("com.tencent.tim", 0, Some(conf)), None);
+        assert_eq!(resolve_enabled_host("com.tencent.mm", 0, &conf), None);
+        assert_eq!(resolve_enabled_host("com.tencent.tim", 0, &conf), None);
     }
 
     #[test]
     fn per_user_scope_isolates_main_and_dual_app_instances() {
-        let conf = concat!(
+        let conf = ScopeConfRead::Present(concat!(
             "com.tencent.mm@0\n",
             "com.tencent.mobileqq@0\n",
             "com.tencent.mobileqq@999\n",
             "com.custom.wx@999=wechat\n",
             "com.xingin.xhs@all\n",
-        );
+        ).to_string());
         assert_eq!(
-            resolve_enabled_host("com.tencent.mm", 0, Some(conf)),
+            resolve_enabled_host("com.tencent.mm", 0, &conf),
             Some(HostKind::WeChat)
         );
-        assert_eq!(resolve_enabled_host("com.tencent.mm", 999, Some(conf)), None);
+        assert_eq!(resolve_enabled_host("com.tencent.mm", 999, &conf), None);
         assert_eq!(
-            resolve_enabled_host("com.tencent.mobileqq", 0, Some(conf)),
+            resolve_enabled_host("com.tencent.mobileqq", 0, &conf),
             Some(HostKind::QqCow)
         );
         assert_eq!(
-            resolve_enabled_host("com.tencent.mobileqq", 999, Some(conf)),
+            resolve_enabled_host("com.tencent.mobileqq", 999, &conf),
             Some(HostKind::QqCow)
         );
-        assert_eq!(resolve_enabled_host("com.tencent.mobileqq", 10, Some(conf)), None);
-        assert_eq!(resolve_enabled_host("com.custom.wx", 0, Some(conf)), None);
+        assert_eq!(resolve_enabled_host("com.tencent.mobileqq", 10, &conf), None);
+        assert_eq!(resolve_enabled_host("com.custom.wx", 0, &conf), None);
         assert_eq!(
-            resolve_enabled_host("com.custom.wx", 999, Some(conf)),
+            resolve_enabled_host("com.custom.wx", 999, &conf),
             Some(HostKind::WeChat)
         );
         assert_eq!(
-            resolve_enabled_host("com.xingin.xhs", 0, Some(conf)),
+            resolve_enabled_host("com.xingin.xhs", 0, &conf),
             Some(HostKind::NoDexKit)
         );
         assert_eq!(
-            resolve_enabled_host("com.xingin.xhs", 999, Some(conf)),
+            resolve_enabled_host("com.xingin.xhs", 999, &conf),
             Some(HostKind::NoDexKit)
         );
     }

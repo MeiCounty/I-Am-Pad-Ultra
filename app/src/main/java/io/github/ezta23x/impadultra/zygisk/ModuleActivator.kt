@@ -1,7 +1,6 @@
 package io.github.ezta23x.impadultra.zygisk
 
 import android.content.pm.ApplicationInfo
-import android.os.Build
 import android.util.Log
 import io.github.libxposed.api.XposedModuleInterface
 import java.lang.reflect.Proxy
@@ -73,7 +72,7 @@ object ModuleActivator {
         } as XposedModuleInterface.ModuleLoadedParam
     }
 
-    private fun synthesizePackageReadyParam(
+    internal fun synthesizePackageReadyParam(
         appInfo: ApplicationInfo,
         hostLoader: ClassLoader,
         ifaceLoader: ClassLoader,
@@ -91,11 +90,9 @@ object ModuleActivator {
                 "getApplicationInfo" -> appInfo
                 "getClassLoader", "getDefaultClassLoader" -> hostLoader
                 "isFirstPackage" -> java.lang.Boolean.TRUE
-                "getAppComponentFactory" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    appInfo.appComponentFactory
-                } else {
-                    null
-                }
+                // PackageReadyParam.getAppComponentFactory() returns android.app.AppComponentFactory?
+                // (not ApplicationInfo.appComponentFactory's String class name).
+                "getAppComponentFactory" -> null
                 else -> null
             }
         } as XposedModuleInterface.PackageReadyParam

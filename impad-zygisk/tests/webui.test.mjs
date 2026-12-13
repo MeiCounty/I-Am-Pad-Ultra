@@ -100,6 +100,7 @@ async function createWebUiSandbox(ksuConfig = null, extraGlobals = {}) {
     "btn-select-all",
     "btn-clear",
     "btn-save",
+    "btn-retry",
     "btn-diag",
     "btn-diag-log",
   ]) {
@@ -198,6 +199,8 @@ async function createWebUiSandbox(ksuConfig = null, extraGlobals = {}) {
           userMetaEntries: [...userMetaMap.entries()],
           enumeratedUsers: [...enumeratedUsers],
           allUsersEnumerated,
+          configReadError,
+          savedWildcardPkgs: [...savedWildcardRules.keys()],
           initialLoading,
           bgEnrichInFlight,
         })`,
@@ -321,12 +324,15 @@ test("auto-prune removes uninstalled app while preserving diag_log directive and
             "com.alibaba.android.rimet@0",
             "com.removed.app@0",
             "__SCOPE_END__",
+            "__USERS_OK__",
             "__USERMETA__:0:主空间",
             "__USER__:0",
             "package:com.tencent.mm",
             "package:com.tencent.mobileqq",
             "package:com.alibaba.android.rimet",
+            "__USER_3_OK__:0",
             "__SYS__",
+            "__USER_S_OK__:0",
           ].join("\n"),
           ""
         );
@@ -523,14 +529,19 @@ test("classifyKnown respects package boundaries and auto-prune preserves @all an
             "com.tencent.mm@all",
             "com.removed.app@0",
             "__SCOPE_END__",
+            "__USERS_OK__",
             "__USERMETA__:0:主空间",
             "__USERMETA__:999:分身",
             "__USER__:0",
             "package:com.tencent.mm",
+            "__USER_3_OK__:0",
             "__SYS__",
+            "__USER_S_OK__:0",
             "__USER__:999",
             "package:com.tencent.mm",
+            "__USER_3_OK__:999",
             "__SYS__",
+            "__USER_S_OK__:999",
           ].join("\n"),
           ""
         );
@@ -1197,4 +1208,363 @@ test("shared cacheState preserves freshly written TTL when Phase 2 promotes syst
   assert.ok(persistedB.ts > 0, "Phase 1 cache ts must survive later Phase 2 promotion when no deferred apps exist");
   assert.equal(persistedB.labels["com.tencent.mm"], "微信");
   assert.equal(persistedB.labels["com.corp.syswecom2"], "系统企微二");
+});
+
+test("half-failed per-user scan (-3 failed while -s succeeded, and vice versa) never auto-prunes valid apps", async () => {
+  const ui = await createWebUiSandbox();
+
+  // Case 1: -3 failed (__USER_3_ERR__:0), -s succeeded (__USER_S_OK__:0)
+  const pruneCmds1 = [];
+  await ui.reloadWithKsu({
+    exec(cmd, _opts, cbName) {
+      if (cmd.includes("__FOUND__") && cmd.includes("__USER__")) {
+        ui.ctx[cbName](
+          0,
+          [
+            "__FOUND__:/data/adb/impad_ultra_scope.conf",
+            "# I'm Pad Ultra Zygisk scope",
+            "com.tencent.mm@0",
+            "com.tencent.mobileqq@0",
+            "__SCOPE_END__",
+            "__USERS_OK__",
+            "__USERMETA__:0:主空间",
+            "__USER__:0",
+            "__USER_3_ERR__:0",
+            "__SYS__",
+            "package:com.tencent.mobileqq",
+            "__USER_S_OK__:0",
+          ].join("\n"),
+          ""
+        );
+      } else if (cmd.includes("PRUNED_OK")) {
+        pruneCmds1.push(cmd);
+        ui.ctx[cbName](0, "PRUNED_OK\n", "");
+      } else {
+        ui.ctx[cbName](0, "", "");
+      }
+    },
+    getPackagesInfo() {
+      return JSON.stringify([{ packageName: "com.tencent.mobileqq", appLabel: "QQ" }]);
+    },
+  });
+
+  const st1 = ui.getState();
+  assert.deepEqual(st1.enumeratedUsers, []);
+  assert.equal(st1.allUsersEnumerated, false);
+  assert.ok(st1.selectedSet.includes("com.tencent.mm@0"), "third-party WeChat must not be pruned when -3 failed");
+  assert.ok(st1.selectedSet.includes("com.tencent.mobileqq@0"));
+  assert.equal(pruneCmds1.length, 0, "must issue zero auto-prune writes on half-failed scan");
+
+  // Case 2: -3 succeeded (__USER_3_OK__:0), -s failed (__USER_S_ERR__:0)
+  const pruneCmds2 = [];
+  await ui.reloadWithKsu({
+    exec(cmd, _opts, cbName) {
+      if (cmd.includes("__FOUND__") && cmd.includes("__USER__")) {
+        ui.ctx[cbName](
+          0,
+          [
+            "__FOUND__:/data/adb/impad_ultra_scope.conf",
+            "# I'm Pad Ultra Zygisk scope",
+            "com.tencent.mm@0",
+            "com.corp.sysapp@0",
+            "__SCOPE_END__",
+            "__USERS_OK__",
+            "__USERMETA__:0:主空间",
+            "__USER__:0",
+            "package:com.tencent.mm",
+            "__USER_3_OK__:0",
+            "__SYS__",
+            "__USER_S_ERR__:0",
+          ].join("\n"),
+          ""
+        );
+      } else if (cmd.includes("PRUNED_OK")) {
+        pruneCmds2.push(cmd);
+        ui.ctx[cbName](0, "PRUNED_OK\n", "");
+      } else {
+        ui.ctx[cbName](0, "", "");
+      }
+    },
+    getPackagesInfo() {
+      return JSON.stringify([{ packageName: "com.tencent.mm", appLabel: "微信" }]);
+    },
+  });
+
+  const st2 = ui.getState();
+  assert.deepEqual(st2.enumeratedUsers, []);
+  assert.ok(st2.selectedSet.includes("com.corp.sysapp@0"), "system app must not be pruned when -s failed");
+  assert.equal(pruneCmds2.length, 0, "must issue zero auto-prune writes when -s failed");
+});
+
+test("config read failure disables save and blocks overwrite even when listPackages works, then recovers on retry", async () => {
+  const ui = await createWebUiSandbox();
+  const writeCmds = [];
+  let failRead = true;
+
+  const mockKsu = {
+    exec(cmd, _opts, cbName) {
+      if (cmd.includes("__FOUND__") && cmd.includes("__USER__")) {
+        if (failRead) {
+          ui.ctx[cbName](
+            0,
+            [
+              "__READ_ERR__:/data/adb/modules/impad_ultra_zygisk/scope.conf",
+              "__SCOPE_END__",
+              "__USERS_OK__",
+              "__USERMETA__:0:主空间",
+              "__USER__:0",
+              "package:com.tencent.mm",
+              "package:com.tencent.mobileqq",
+              "__USER_3_OK__:0",
+              "__SYS__",
+              "__USER_S_OK__:0",
+            ].join("\n"),
+            ""
+          );
+        } else {
+          ui.ctx[cbName](
+            0,
+            [
+              "__FOUND__:/data/adb/modules/impad_ultra_zygisk/scope.conf",
+              "# I'm Pad Ultra Zygisk scope",
+              "com.tencent.mm@0",
+              "__SCOPE_END__",
+              "__USERS_OK__",
+              "__USERMETA__:0:主空间",
+              "__USER__:0",
+              "package:com.tencent.mm",
+              "package:com.tencent.mobileqq",
+              "__USER_3_OK__:0",
+              "__SYS__",
+              "__USER_S_OK__:0",
+            ].join("\n"),
+            ""
+          );
+        }
+      } else if (cmd.includes("TMP_PERSIST") || cmd.includes("PRUNED_OK")) {
+        writeCmds.push(cmd);
+        ui.ctx[cbName](0, "OK:1\n", "");
+      } else {
+        ui.ctx[cbName](0, "", "");
+      }
+    },
+    listPackages(kind) {
+      return kind === "user" ? JSON.stringify(["com.tencent.mm", "com.tencent.mobileqq"]) : "[]";
+    },
+    getPackagesInfo() {
+      return JSON.stringify([
+        { packageName: "com.tencent.mm", appLabel: "微信" },
+        { packageName: "com.tencent.mobileqq", appLabel: "QQ" },
+      ]);
+    },
+  };
+
+  await ui.reloadWithKsu(mockKsu);
+  assert.equal(ui.getState().configReadError, true);
+  assert.equal(ui.elements.get("btn-save").disabled, true);
+  assert.equal(ui.elements.get("btn-retry").classList.contains("show"), true);
+
+  // Attempting to save during read error must issue zero writes
+  await ui.ctx.saveConfig();
+  assert.equal(writeCmds.length, 0, "saveConfig must not write anything when configReadError is true");
+
+  // Also verify ksuExec errno != 0 blocks save even if listPackages returns apps
+  await ui.reloadWithKsu({
+    ...mockKsu,
+    exec(cmd, _opts, cbName) {
+      if (cmd.includes("TMP_PERSIST")) {
+        writeCmds.push(cmd);
+      }
+      ui.ctx[cbName](1, "", "permission denied");
+    },
+  });
+  assert.equal(ui.getState().configReadError, true);
+  assert.equal(ui.elements.get("btn-save").disabled, true);
+  await ui.ctx.saveConfig();
+  assert.equal(writeCmds.length, 0, "saveConfig must not write after ksuExec errno != 0");
+
+  // Retry succeeds -> save re-enabled with real config
+  failRead = false;
+  await ui.reloadWithKsu(mockKsu);
+  assert.equal(ui.getState().configReadError, false);
+  assert.equal(ui.elements.get("btn-save").disabled, false);
+  assert.equal(ui.elements.get("btn-retry").classList.contains("show"), false);
+  assert.deepEqual(ui.getState().selectedSet, ["com.tencent.mm@0"]);
+});
+
+test("normal save preserves @all wildcard when only diag_log changes, and narrows when a space is unchecked", async () => {
+  const ui = await createWebUiSandbox();
+  const savedCmds = [];
+
+  await ui.reloadWithKsu({
+    exec(cmd, _opts, cbName) {
+      if (cmd.includes("__FOUND__") && cmd.includes("__USER__")) {
+        ui.ctx[cbName](
+          0,
+          [
+            "__FOUND__:/data/adb/impad_ultra_scope.conf",
+            "# I'm Pad Ultra Zygisk scope",
+            "com.tencent.mm@all",
+            "com.tencent.mobileqq",
+            "__SCOPE_END__",
+            "__USERS_OK__",
+            "__USERMETA__:0:主空间",
+            "__USERMETA__:999:分身",
+            "__USER__:0",
+            "package:com.tencent.mm",
+            "package:com.tencent.mobileqq",
+            "__USER_3_OK__:0",
+            "__SYS__",
+            "__USER_S_OK__:0",
+            "__USER__:999",
+            "package:com.tencent.mobileqq",
+            "__USER_3_OK__:999",
+            "__SYS__",
+            "__USER_S_OK__:999",
+          ].join("\n"),
+          ""
+        );
+      } else if (cmd.includes('printf "OK:%d')) {
+        savedCmds.push(cmd);
+        ui.ctx[cbName](
+          0,
+          "__SAVE_RESULT__:persist=1:active=1:update=0:written=1:stop_ok=1:stop_fail=0\nOK:1\n",
+          ""
+        );
+      } else {
+        ui.ctx[cbName](0, "", "");
+      }
+    },
+    getPackagesInfo() {
+      return JSON.stringify([
+        { packageName: "com.tencent.mm", appLabel: "微信" },
+        { packageName: "com.tencent.mobileqq", appLabel: "QQ" },
+      ]);
+    },
+  });
+
+  // Toggle diag_log only -> save must preserve @all for both WeChat and QQ
+  ui.ctx.toggleDiagLog();
+  await ui.ctx.saveConfig();
+  assert.equal(savedCmds.length, 1);
+  assert.ok(savedCmds[0].includes("'com.tencent.mm@all'"), "WeChat @all must be preserved when only diag_log changes");
+  assert.ok(!savedCmds[0].includes("'com.tencent.mm@0'"), "must not downgrade WeChat @all to @0");
+  assert.ok(savedCmds[0].includes("'com.tencent.mobileqq@all'"), "bare QQ wildcard must be preserved as @all");
+  assert.ok(savedCmds[0].includes("safe_code_cache_dir"), "save cleanup must guard against symlink traversal");
+
+  // Now uncheck QQ User 999 -> QQ must narrow to com.tencent.mobileqq@0 while WeChat stays @all
+  ui.evalExpr(`selectedSet.delete("com.tencent.mobileqq@999");`);
+  await ui.ctx.saveConfig();
+  assert.equal(savedCmds.length, 2);
+  assert.ok(savedCmds[1].includes("'com.tencent.mm@all'"), "untouched WeChat @all stays wildcard");
+  assert.ok(savedCmds[1].includes("'com.tencent.mobileqq@0'"), "narrowed QQ must serialize concrete @0");
+  assert.ok(!savedCmds[1].includes("'com.tencent.mobileqq@all'"), "narrowed QQ must drop @all");
+});
+
+test("toggling diag_log while saveConfig is in-flight keeps unsaved state and rejects OK:0 or warns on force-stop failures", async () => {
+  const ui = await createWebUiSandbox();
+  let resolveSave;
+  let saveScript = "";
+  let nextSaveOutput = "";
+
+  await ui.reloadWithKsu({
+    exec(cmd, _opts, cbName) {
+      if (cmd.includes("__FOUND__") && cmd.includes("__USER__")) {
+        ui.ctx[cbName](
+          0,
+          [
+            "__FOUND__:/data/adb/impad_ultra_scope.conf",
+            "# I'm Pad Ultra Zygisk scope",
+            "com.tencent.mm@0",
+            "__SCOPE_END__",
+            "__USERS_OK__",
+            "__USERMETA__:0:主空间",
+            "__USER__:0",
+            "package:com.tencent.mm",
+            "__USER_3_OK__:0",
+            "__SYS__",
+            "__USER_S_OK__:0",
+          ].join("\n"),
+          ""
+        );
+      } else if (cmd.includes('printf "OK:%d')) {
+        saveScript = cmd;
+        resolveSave = () => ui.ctx[cbName](0, nextSaveOutput, "");
+      } else {
+        ui.ctx[cbName](0, "", "");
+      }
+    },
+    getPackagesInfo() {
+      return JSON.stringify([{ packageName: "com.tencent.mm", appLabel: "微信" }]);
+    },
+  });
+
+  // 1) OK:0 must NOT be treated as saved
+  ui.ctx.toggleDiagLog(); // false -> true
+  nextSaveOutput = "__SAVE_RESULT__:persist=1:active=0:update=0:written=0:stop_ok=0:stop_fail=0\nOK:0\n";
+  const saveZeroPromise = ui.ctx.saveConfig();
+  await new Promise((r) => setTimeout(r, 25));
+  resolveSave();
+  await saveZeroPromise;
+  assert.equal(ui.getState().savedDiagLogEnabled, false, "OK:0 must not update savedDiagLogEnabled");
+  assert.equal(ui.ctx.isDirty(), true, "OK:0 must leave changes dirty");
+  assert.ok(ui.elements.get("banner").textContent.includes("未生效"));
+
+  // 2) Toggling diag_log while save is in-flight: submitted=true, toggled to false mid-flight -> remains dirty!
+  nextSaveOutput = "__SAVE_RESULT__:persist=1:active=1:update=0:written=1:stop_ok=0:stop_fail=1\nOK:1\n";
+  const saveMidPromise = ui.ctx.saveConfig();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.ok(saveScript.includes("# @diag_log=1"), "submitted script must reflect snapshot before mid-flight toggle");
+  ui.ctx.toggleDiagLog(); // toggled back to false while save is still awaiting exec
+  resolveSave();
+  await saveMidPromise;
+
+  const afterMid = ui.getState();
+  assert.equal(afterMid.savedDiagLogEnabled, true, "savedDiagLogEnabled must use submitted snapshot (true)");
+  assert.equal(afterMid.diagLogEnabled, false, "current UI diagLogEnabled remains toggled (false)");
+  assert.equal(ui.ctx.isDirty(), true, "mid-flight toggle must remain dirty so user sees unsaved edit");
+  assert.ok(ui.elements.get("banner").textContent.includes("强停失败 1"), "force-stop failure must be surfaced");
+});
+
+test("diagnostics shell script guards against symlink traversal and caps file reads", async () => {
+  const ui = await createWebUiSandbox();
+  let diagCmd = "";
+
+  await ui.reloadWithKsu({
+    exec(cmd, _opts, cbName) {
+      if (cmd.includes("=== I'm Pad Ultra Diagnostics ===")) {
+        diagCmd = cmd;
+        ui.ctx[cbName](0, "=== I'm Pad Ultra Diagnostics ===\n", "");
+      } else if (cmd.includes("__FOUND__") && cmd.includes("__USER__")) {
+        ui.ctx[cbName](
+          0,
+          [
+            "__FOUND__:/data/adb/impad_ultra_scope.conf",
+            "# I'm Pad Ultra Zygisk scope",
+            "com.tencent.mm@0",
+            "__SCOPE_END__",
+            "__USERS_OK__",
+            "__USERMETA__:0:主空间",
+            "__USER__:0",
+            "package:com.tencent.mm",
+            "__USER_3_OK__:0",
+            "__SYS__",
+            "__USER_S_OK__:0",
+          ].join("\n"),
+          ""
+        );
+      } else {
+        ui.ctx[cbName](0, "", "");
+      }
+    },
+    getPackagesInfo() {
+      return JSON.stringify([{ packageName: "com.tencent.mm", appLabel: "微信" }]);
+    },
+  });
+
+  await ui.ctx.copyDiagnostics();
+  assert.ok(diagCmd.includes('[ -L "$UDIR" ] || [ -L "$BASE" ] || [ -L "$CDIR" ] || [ -L "$META" ]'));
+  assert.ok(diagCmd.includes('head -c 8192 "$META"'));
+  assert.ok(diagCmd.includes('tail -c 65536 "$DLOG"'));
+  assert.ok(diagCmd.includes('head -c 65536 "$CONF"'));
 });

@@ -29,7 +29,13 @@ jobs:
           '
           node --check /tmp/webui_check.js
           node --test impad-zygisk/tests/webui.test.mjs
-          sh -n impad-zygisk/template/customize.sh impad-zygisk/template/verify.sh impad-zygisk/template/uninstall.sh
+          for s in \
+            impad-zygisk/template/customize.sh \
+            impad-zygisk/template/verify.sh \
+            impad-zygisk/template/uninstall.sh \
+            impad-zygisk/template/META-INF/com/google/android/update-binary; do
+            sh -n "$s"
+          done
           bash -n impad-zygisk/build-module.sh
 
       - name: set up JDK 21
@@ -171,6 +177,7 @@ jobs:
           [target.aarch64-linux-android]
           ar = "$NDK_BIN/llvm-ar"
           linker = "$NDK_BIN/aarch64-linux-android$MIN_SDK-clang"
+          rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
           [target.armv7-linux-androideabi]
           ar = "$NDK_BIN/llvm-ar"
           linker = "$NDK_BIN/armv7a-linux-androideabi$MIN_SDK-clang"
@@ -201,6 +208,52 @@ jobs:
           chmod +x impad-zygisk/build-module.sh
           ./impad-zygisk/build-module.sh "$(pwd)/$APK"
 
+      - name: Verify Zygisk module ZIP (16 KiB ELF and payload digest)
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          NDK_VERSION=27.2.12479018
+          READELF="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          test -x "$READELF"
+          APK=$(find apk-artifacts -name "*.apk" | head -1)
+          ZIP=$(ls impad-zygisk/release/*.zip | head -1)
+          test -n "$APK"
+          test -n "$ZIP"
+          VERIFY_DIR=$(mktemp -d)
+          trap 'rm -rf "$VERIFY_DIR"' EXIT
+          unzip -q "$ZIP" -d "$VERIFY_DIR"
+          ARM64_SO="$VERIFY_DIR/lib/arm64-v8a/libimpad_zygisk.so"
+          test -f "$ARM64_SO"
+          "$READELF" -lW "$ARM64_SO" | python3 -c '
+          import sys
+          so = sys.argv[1]
+          loads = []
+          for raw in sys.stdin:
+              parts = raw.split()
+              if len(parts) >= 7 and parts[0] == "LOAD":
+                  offset = int(parts[1], 16)
+                  vaddr = int(parts[2], 16)
+                  align = int(parts[-1], 16)
+                  loads.append((offset, vaddr, align))
+          if not loads:
+              sys.stderr.write(f"ERROR: no PT_LOAD segments in {so}\n")
+              sys.exit(1)
+          for offset, vaddr, align in loads:
+              if align < 16384 or (offset % 16384) != (vaddr % 16384):
+                  sys.stderr.write(
+                      f"ERROR: {so} PT_LOAD not 16 KiB aligned "
+                      f"(offset=0x{offset:x}, vaddr=0x{vaddr:x}, align=0x{align:x})\n"
+                  )
+                  sys.exit(1)
+          print(f"Verified 16 KiB ELF alignment ({len(loads)} PT_LOAD segments): {so}")
+          ' "$ARM64_SO"
+          APK_SHA=$(sha256sum "$APK" | awk '{print $1}')
+          EMBED_SHA=$(sha256sum "$VERIFY_DIR/payload/impad.apk" | awk '{print $1}')
+          if [ "$APK_SHA" != "$EMBED_SHA" ]; then
+            echo "ERROR: embedded payload/impad.apk SHA-256 ($EMBED_SHA) != release APK ($APK_SHA)" >&2
+            exit 1
+          fi
+          echo "Verified embedded payload/impad.apk SHA-256: $EMBED_SHA"
+
       - name: Upload Zygisk module
         uses: actions/upload-artifact@v7
         with:
@@ -229,7 +282,37 @@ jobs:
           cp "$APK" "$APK_PATH"
           cp "$ZIP" "$OUT_ZIP"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_PATH" "$OUT_ZIP" --clobber
+            ASSETS_JSON=$(gh release view "$TAG" --json assets)
+            for asset in "$APK_PATH" "$OUT_ZIP"; do
+              LOCAL_SHA=$(sha256sum "$asset" | awk '{print $1}')
+              STATUS=$(printf '%s' "$ASSETS_JSON" | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          name, local_sha = sys.argv[1], sys.argv[2]
+          for a in data.get("assets", []):
+              if a.get("name") == name:
+                  digest = (a.get("digest") or "").lower()
+                  if digest == f"sha256:{local_sha}":
+                      print("match")
+                  else:
+                      actual = digest or "unknown"
+                      print(f"mismatch:{actual}")
+                  sys.exit(0)
+          print("missing")
+          ' "$asset" "$LOCAL_SHA")
+              case "$STATUS" in
+                match)
+                  echo "Asset $asset already published on $TAG with matching SHA-256; skipping upload."
+                  ;;
+                missing)
+                  gh release upload "$TAG" "$asset"
+                  ;;
+                *)
+                  echo "ERROR: existing asset $asset on $TAG has different digest ($STATUS vs local sha256:$LOCAL_SHA)" >&2
+                  exit 1
+                  ;;
+              esac
+            done
           else
             PRERELEASE_FLAG=""
             if [[ "$TAG" == *-* ]]; then
@@ -239,6 +322,11 @@ jobs:
               gh release create "$TAG" "$APK_PATH" "$OUT_ZIP" \
                 --title "I'm Pad Ultra $TAG" \
                 --notes-file "impad-zygisk/changelog.md"
+            elif [[ "$TAG" == *-* ]] && [ -s "impad-zygisk/changelog-pre.md" ] && grep -Fq "$VERSION" "impad-zygisk/changelog-pre.md"; then
+              gh release create "$TAG" "$APK_PATH" "$OUT_ZIP" \
+                --title "I'm Pad Ultra $TAG" \
+                $PRERELEASE_FLAG \
+                --notes-file "impad-zygisk/changelog-pre.md"
             else
               gh release create "$TAG" "$APK_PATH" "$OUT_ZIP" \
                 --title "I'm Pad Ultra $TAG" \
@@ -271,6 +359,20 @@ jobs:
           VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -1 | sed -E 's/[^0-9]//g')
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION_NAME="${VERSION_NAME:-${TAG#v}}"
+          EXISTING_UPDATE_JSON=$(gh api "repos/${REPO}/contents/impad-zygisk/update.json?ref=master" 2>/dev/null || true)
+          EXISTING_CODE=$(printf '%s' "$EXISTING_UPDATE_JSON" | python3 -c '
+          import base64, json, sys
+          try:
+              d = json.load(sys.stdin)
+              raw = base64.b64decode("".join(d.get("content", "").split())).decode("utf-8")
+              print(int(json.loads(raw).get("versionCode", 0)))
+          except Exception:
+              print(0)
+          ')
+          if [ "$VERSION_CODE" -lt "$EXISTING_CODE" ]; then
+            echo "Skipping update.json/changelog.md update: tag versionCode ($VERSION_CODE) < master versionCode ($EXISTING_CODE)."
+            exit 0
+          fi
           SHOP_TAG="${VERSION_CODE}-${VERSION_NAME}"
           APK=$(find apk-artifacts -name "*.apk" | head -1)
           ZIP=$(ls impad-zygisk/release/*.zip | head -1)
@@ -285,7 +387,37 @@ jobs:
             NOTES="Release ${VERSION_NAME} (synced from https://github.com/${MAIN_REPO}/releases/tag/${TAG})"
           fi
           if gh release view "$SHOP_TAG" --repo "$SHOP_REPO" >/dev/null 2>&1; then
-            gh release upload "$SHOP_TAG" "$APK_PATH" "$OUT_ZIP" --repo "$SHOP_REPO" --clobber
+            ASSETS_JSON=$(gh release view "$SHOP_TAG" --repo "$SHOP_REPO" --json assets)
+            for asset in "$APK_PATH" "$OUT_ZIP"; do
+              LOCAL_SHA=$(sha256sum "$asset" | awk '{print $1}')
+              STATUS=$(printf '%s' "$ASSETS_JSON" | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          name, local_sha = sys.argv[1], sys.argv[2]
+          for a in data.get("assets", []):
+              if a.get("name") == name:
+                  digest = (a.get("digest") or "").lower()
+                  if digest == f"sha256:{local_sha}":
+                      print("match")
+                  else:
+                      actual = digest or "unknown"
+                      print(f"mismatch:{actual}")
+                  sys.exit(0)
+          print("missing")
+          ' "$asset" "$LOCAL_SHA")
+              case "$STATUS" in
+                match)
+                  echo "Shop asset $asset already published on $SHOP_TAG with matching SHA-256; skipping upload."
+                  ;;
+                missing)
+                  gh release upload "$SHOP_TAG" "$asset" --repo "$SHOP_REPO"
+                  ;;
+                *)
+                  echo "ERROR: existing shop asset $asset on $SHOP_TAG has different digest ($STATUS vs local sha256:$LOCAL_SHA)" >&2
+                  exit 1
+                  ;;
+              esac
+            done
             gh release edit "$SHOP_TAG" --repo "$SHOP_REPO" --title "$VERSION_NAME" --notes "$NOTES"
           else
             gh release create "$SHOP_TAG" "$APK_PATH" "$OUT_ZIP" \
@@ -304,6 +436,20 @@ jobs:
           VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -1 | sed -E 's/[^0-9]//g')
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION_NAME="${VERSION_NAME:-${TAG#v}}"
+          EXISTING_UPDATE_JSON=$(gh api "repos/${REPO}/contents/impad-zygisk/update.json?ref=master" 2>/dev/null || true)
+          EXISTING_CODE=$(printf '%s' "$EXISTING_UPDATE_JSON" | python3 -c '
+          import base64, json, sys
+          try:
+              d = json.load(sys.stdin)
+              raw = base64.b64decode("".join(d.get("content", "").split())).decode("utf-8")
+              print(int(json.loads(raw).get("versionCode", 0)))
+          except Exception:
+              print(0)
+          ')
+          if [ "$VERSION_CODE" -lt "$EXISTING_CODE" ]; then
+            echo "Skipping update.json/changelog.md update: tag versionCode ($VERSION_CODE) < master versionCode ($EXISTING_CODE)."
+            exit 0
+          fi
           ZIP_URL="https://github.com/${REPO}/releases/download/${TAG}/impad.ultra-zygisk-${VERSION_NAME}.zip"
           CHANGELOG_URL="https://raw.githubusercontent.com/${REPO}/master/impad-zygisk/changelog.md"
           NOTES=$(gh release view "$TAG" --repo "$REPO" --json body -q .body 2>/dev/null || true)

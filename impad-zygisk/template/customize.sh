@@ -265,16 +265,25 @@ DIAG_ON=false
 tr -d "\r" < "$MODPATH/scope.conf" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -qx '# @diag_log=1' 2>/dev/null && DIAG_ON=true
 
 clean_code_cache_dir() {
-  cdir="$1"
-  [ -d "$cdir" ] || return 0
-  if [ "$DIAG_ON" = true ]; then
-    rm -f "$cdir"/.oat_rt_*
-  else
-    rm -f "$cdir"/.oat_rt_* "$cdir"/.oat_profile_log "$cdir"/.oat_profile_log.lock
+  uid="$1"
+  pkg="$2"
+  udir="/data/user/${uid}"
+  adir="${udir}/${pkg}"
+  cdir="${adir}/code_cache"
+  [ -d "$udir" ] && [ ! -L "$udir" ] || return 0
+  [ -d "$adir" ] && [ ! -L "$adir" ] || return 0
+  [ -d "$cdir" ] && [ ! -L "$cdir" ] || return 0
+  for f in "$cdir"/.oat_rt_*; do
+    [ -f "$f" ] && [ ! -L "$f" ] && rm -f "$f"
+  done
+  if [ "$DIAG_ON" != true ]; then
+    for f in "$cdir/.oat_profile_log" "$cdir/.oat_profile_log.lock"; do
+      [ -f "$f" ] && [ ! -L "$f" ] && rm -f "$f"
+    done
   fi
 }
 
-if [ -f "$MODPATH/scope.conf" ]; then
+if [ -f "$MODPATH/scope.conf" ] && [ ! -L "$MODPATH/scope.conf" ]; then
   while IFS= read -r raw_line || [ -n "$raw_line" ]; do
     line=$(printf "%s" "$raw_line" | tr -d "\r" | sed "s/#.*//;s/^[[:space:]]*//;s/[[:space:]]*$//")
     [ -n "$line" ] || continue
@@ -287,14 +296,17 @@ if [ -f "$MODPATH/scope.conf" ]; then
       ""|*/*|*..*|*[[:space:]]*) continue ;;
     esac
     if [ "$uid_spec" = "all" ] || [ "$uid_spec" = "ALL" ]; then
-      for cdir in /data/user/[0-9]*/"$pkg"/code_cache; do
-        clean_code_cache_dir "$cdir"
+      for udir in /data/user/[0-9]*; do
+        [ -d "$udir" ] && [ ! -L "$udir" ] || continue
+        uid="${udir##*/}"
+        case "$uid" in ""|*[!0-9]*) continue ;; esac
+        clean_code_cache_dir "$uid" "$pkg"
       done
     else
       case "$uid_spec" in
         ""|*[!0-9]*) continue ;;
       esac
-      clean_code_cache_dir "/data/user/${uid_spec}/${pkg}/code_cache"
+      clean_code_cache_dir "$uid_spec" "$pkg"
     fi
   done < "$MODPATH/scope.conf"
 fi

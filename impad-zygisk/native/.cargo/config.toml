@@ -5,6 +5,7 @@
 # [target.aarch64-linux-android]
 # ar = "/path/to/android-ndk/toolchains/llvm/prebuilt/<host>/bin/llvm-ar"
 # linker = "/path/to/android-ndk/toolchains/llvm/prebuilt/<host>/bin/aarch64-linux-android27-clang"
+# rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
 #
 # [target.armv7-linux-androideabi]
 # ar = "/path/to/android-ndk/toolchains/llvm/prebuilt/<host>/bin/llvm-ar"

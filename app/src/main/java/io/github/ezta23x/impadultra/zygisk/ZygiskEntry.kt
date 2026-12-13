@@ -36,17 +36,17 @@ object ZygiskEntry {
         processName: String,
         dexKitRegistered: Boolean,
         diagLogEnabled: Boolean,
-    ) {
+    ): Boolean {
         synchronized(entryLock) {
-            if (moduleStarted.get()) return
+            if (moduleStarted.get()) return true
 
-            try {
+            return try {
                 Log.i(TAG, "init process=$processName dexKitRegistered=$dexKitRegistered diagLog=$diagLogEnabled")
 
                 val targetRoot = processName.substringBefore(':')
                 if (targetRoot.isBlank()) {
                     Log.w(TAG, "blank process name, skip")
-                    return
+                    return false
                 }
 
                 ZygiskRuntimeInfo.processName = processName
@@ -172,9 +172,11 @@ object ZygiskEntry {
 
                 check(bootstrapHooks > 0) { "no Zygisk bootstrap hooks registered" }
                 moduleStarted.set(true)
+                true
             } catch (t: Throwable) {
                 moduleStarted.set(false)
                 Log.e(TAG, "init failed", t)
+                false
             }
         }
     }

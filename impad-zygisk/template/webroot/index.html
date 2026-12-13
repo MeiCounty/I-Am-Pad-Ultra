@@ -387,6 +387,8 @@
       left: 0;
       right: 0;
       bottom: 0;
+      display: flex;
+      gap: 8px;
       padding: 10px 14px 14px;
       background: var(--bg);
       border-top: 1px solid var(--border);
@@ -396,6 +398,7 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
+      flex: 1 1 auto;
       width: 100%;
       border: none;
       border-radius: 10px;
@@ -406,6 +409,23 @@
       color: #ffffff;
       cursor: pointer;
       transition: transform 0.1s ease, opacity 0.15s ease;
+    }
+    .retry-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      background: var(--card);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .retry-btn.show {
+      display: inline-flex;
     }
     .save-btn:active:not(:disabled) {
       transform: scale(0.985);
@@ -495,6 +515,7 @@
   </div>
 
   <div class="footer-bar">
+    <button id="btn-retry" class="retry-btn" type="button" onclick="loadConfig()">重试读取</button>
     <button id="btn-save" class="save-btn" type="button" onclick="saveConfig()">保存</button>
   </div>
 
@@ -542,6 +563,7 @@
     let selectedSet = new Set(["com.tencent.mobileqq@0"]);
     let savedBaselineSet = new Set(["com.tencent.mobileqq@0"]);
     let savedHints = new Map();
+    let savedWildcardRules = new Map();
     let diagLogEnabled = false;
     let savedDiagLogEnabled = false;
     let userMetaMap = new Map([[0, "主空间"]]);
@@ -554,6 +576,8 @@
     let compatItems = [];
     let otherItems = [];
     let previewMode = false;
+    let configReadError = false;
+    let saveInFlight = false;
     let initialLoading = true;
     let bgEnrichInFlight = false;
     let bgEnrichPromise = Promise.resolve();
@@ -755,17 +779,34 @@
       }
     }
 
-    function setInitialLoading(loading, stageText = "正在读取配置与应用列表...") {
-      initialLoading = Boolean(loading);
+    function syncActionButtons() {
       const saveBtn = document.getElementById("btn-save");
-      if (saveBtn) {
-        saveBtn.disabled = initialLoading;
-        saveBtn.textContent = initialLoading ? "加载中..." : "保存";
+      const retryBtn = document.getElementById("btn-retry");
+      if (saveBtn && !saveInFlight) {
+        if (initialLoading) {
+          saveBtn.disabled = true;
+          saveBtn.textContent = "加载中...";
+        } else if (configReadError || previewMode) {
+          saveBtn.disabled = true;
+          saveBtn.textContent = previewMode ? "预览模式（不可保存）" : "读取失败，已禁止保存";
+        } else {
+          saveBtn.disabled = false;
+          saveBtn.textContent = "保存";
+        }
+      }
+      if (retryBtn) {
+        retryBtn.classList.toggle("show", !initialLoading && (configReadError || previewMode));
+        retryBtn.disabled = initialLoading;
       }
       for (const id of ["btn-select-all", "btn-clear", "btn-diag-log"]) {
         const el = document.getElementById(id);
         if (el) el.disabled = initialLoading;
       }
+    }
+
+    function setInitialLoading(loading, stageText = "正在读取配置与应用列表...") {
+      initialLoading = Boolean(loading);
+      syncActionButtons();
       if (initialLoading) {
         const stEl = document.getElementById("status-text");
         if (stEl) {
@@ -832,6 +873,15 @@
         if (Array.isArray(parsed)) return parsed;
       }
       return [];
+    }
+
+    function parseKsuListStrict(raw) {
+      if (Array.isArray(raw)) return raw;
+      if (typeof raw === "string" && raw.trim()) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+      return null;
     }
 
     function loadLabelCache() {
@@ -1009,8 +1059,8 @@
         '      done',
         '    fi',
         '    st_cache=0',
-        '    st_meta="/data/user/$st_uid/$st_pkg/code_cache/.oat_profile_meta"',
-        '    if [ -f "$st_meta" ] && grep -v "^#" "$st_meta" 2>/dev/null | grep -v "^_fp=" | grep -q "="; then st_cache=1; fi',
+        '    st_udir="/data/user/$st_uid"; st_adir="$st_udir/$st_pkg"; st_cdir="$st_adir/code_cache"; st_meta="$st_cdir/.oat_profile_meta"',
+        '    if [ -d "$st_udir" ] && [ ! -L "$st_udir" ] && [ -d "$st_adir" ] && [ ! -L "$st_adir" ] && [ -d "$st_cdir" ] && [ ! -L "$st_cdir" ] && [ -f "$st_meta" ] && [ ! -L "$st_meta" ] && head -c 8192 "$st_meta" 2>/dev/null | grep -v "^#" | grep -v "^_fp=" | grep -q "="; then st_cache=1; fi',
         '    printf "__STATE__:%s@%s:%d:%d\\n" "$st_pkg" "$st_uid" "$st_run" "$st_cache"',
         '  done',
         'done',
@@ -1109,27 +1159,44 @@
       return [
         'CONF=""',
         'for p in /data/adb/modules_update/impad_ultra_zygisk/scope.conf /data/adb/modules/impad_ultra_zygisk/scope.conf /data/adb/impad_ultra_scope.conf; do',
-        '  if [ -f "$p" ]; then CONF="$p"; break; fi',
+        '  if [ -e "$p" ]; then CONF="$p"; break; fi',
         'done',
         'if [ -n "$CONF" ]; then',
-        '  printf "__FOUND__:%s\\n" "$CONF"',
-        '  cat "$CONF"',
+        '  if [ -f "$CONF" ] && [ ! -L "$CONF" ] && [ -r "$CONF" ]; then',
+        '    printf "__FOUND__:%s\\n" "$CONF"',
+        '    cat "$CONF" || printf "\\n__READ_ERR__:%s\\n" "$CONF"',
+        '  else',
+        '    printf "__READ_ERR__:%s\\n" "$CONF"',
+        '  fi',
         'else',
         '  printf "__DEFAULT__\\n"',
         'fi',
         'printf "\\n__SCOPE_END__\\n"',
+        'USERS_OK=0',
         'USERS_OUT=$(cmd user list 2>/dev/null || pm list users 2>/dev/null || true)',
         'printf "%s\\n" "$USERS_OUT" | sed -n "s/.*UserInfo{\\([0-9][0-9]*\\):\\([^:]*\\):.*/__USERMETA__:\\1:\\2/p"',
         'UIDS=$(printf "%s\\n" "$USERS_OUT" | sed -n "s/.*UserInfo{\\([0-9][0-9]*\\):.*/\\1/p" | sort -nu)',
-        'if [ -z "$UIDS" ]; then',
-        '  UIDS=$(for d in /data/user/*; do [ -d "$d" ] && b=${d##*/} && printf "%s\\n" "$b" | grep -Eq "^[0-9]+$" && printf "%s\\n" "$b"; done | sort -nu)',
+        'if [ -n "$UIDS" ]; then',
+        '  USERS_OK=1',
+        'else',
+        '  UIDS=$(for d in /data/user/*; do [ -d "$d" ] && [ ! -L "$d" ] && b=${d##*/} && printf "%s\\n" "$b" | grep -Eq "^[0-9]+$" && printf "%s\\n" "$b"; done | sort -nu)',
+        '  [ -n "$UIDS" ] && USERS_OK=1',
         'fi',
         '[ -n "$UIDS" ] || UIDS="0"',
+        '[ "$USERS_OK" -eq 1 ] && printf "__USERS_OK__\\n"',
         'for uid in $UIDS; do',
         '  printf "__USER__:%s\\n" "$uid"',
-        '  cmd package list packages --user "$uid" -3 2>/dev/null || pm list packages --user "$uid" -3 2>/dev/null || true',
+        '  if cmd package list packages --user "$uid" -3 2>/dev/null || pm list packages --user "$uid" -3 2>/dev/null; then',
+        '    printf "__USER_3_OK__:%s\\n" "$uid"',
+        '  else',
+        '    printf "__USER_3_ERR__:%s\\n" "$uid"',
+        '  fi',
         '  printf "__SYS__\\n"',
-        '  cmd package list packages --user "$uid" -s 2>/dev/null || pm list packages --user "$uid" -s 2>/dev/null || true',
+        '  if cmd package list packages --user "$uid" -s 2>/dev/null || pm list packages --user "$uid" -s 2>/dev/null; then',
+        '    printf "__USER_S_OK__:%s\\n" "$uid"',
+        '  else',
+        '    printf "__USER_S_ERR__:%s\\n" "$uid"',
+        '  fi',
         'done',
       ].join("\n");
     }
@@ -1139,8 +1206,19 @@
       const configuredPkgs = new Set();
       let useDefault = false;
       let parsedDiagLog = false;
+      let readError = false;
+
+      for (const rawLine of lines) {
+        if (rawLine.trim().startsWith("__READ_ERR__:")) {
+          return { rawEntries, configuredPkgs, useDefault: false, parsedDiagLog: false, readError: true };
+        }
+      }
+
       const firstNonEmptyIdx = lines.findIndex((l) => l.trim().length > 0);
-      const marker = firstNonEmptyIdx >= 0 ? lines[firstNonEmptyIdx].trim() : "__DEFAULT__";
+      if (firstNonEmptyIdx < 0) {
+        return { rawEntries, configuredPkgs, useDefault: false, parsedDiagLog: false, readError: true };
+      }
+      const marker = lines[firstNonEmptyIdx].trim();
 
       if (marker.startsWith("__FOUND__:")) {
         for (let i = firstNonEmptyIdx + 1; i < lines.length; i++) {
@@ -1156,10 +1234,12 @@
           rawEntries.push(parsed);
           configuredPkgs.add(parsed.pkg);
         }
-      } else {
+      } else if (marker === "__DEFAULT__") {
         useDefault = true;
+      } else {
+        readError = true;
       }
-      return { rawEntries, configuredPkgs, useDefault, parsedDiagLog };
+      return { rawEntries, configuredPkgs, useDefault, parsedDiagLog, readError };
     }
 
     function resolvePhase1Labels(uniquePkgs, configuredPkgs) {
@@ -1209,10 +1289,40 @@
       const seenKeys = new Set();
       const discoveredUids = new Set();
       const okUids = new Set();
+      const thirdPartyOkUids = new Set();
+      const thirdPartyErrUids = new Set();
+      const systemOkUids = new Set();
+      const systemErrUids = new Set();
+      const pkgCountByUid = new Map();
+      let usersListOk = false;
 
       for (const rawLine of pkgLines) {
         const line = rawLine.trim();
         if (!line) continue;
+        if (line === "__USERS_OK__") {
+          usersListOk = true;
+          continue;
+        }
+        if (line.startsWith("__USER_3_OK__:")) {
+          const uid = Number(line.slice(14).trim());
+          if (!Number.isNaN(uid) && uid >= 0) thirdPartyOkUids.add(uid);
+          continue;
+        }
+        if (line.startsWith("__USER_3_ERR__:")) {
+          const uid = Number(line.slice(15).trim());
+          if (!Number.isNaN(uid) && uid >= 0) thirdPartyErrUids.add(uid);
+          continue;
+        }
+        if (line.startsWith("__USER_S_OK__:")) {
+          const uid = Number(line.slice(14).trim());
+          if (!Number.isNaN(uid) && uid >= 0) systemOkUids.add(uid);
+          continue;
+        }
+        if (line.startsWith("__USER_S_ERR__:")) {
+          const uid = Number(line.slice(15).trim());
+          if (!Number.isNaN(uid) && uid >= 0) systemErrUids.add(uid);
+          continue;
+        }
         if (line.startsWith("__USERMETA__:")) {
           const rest = line.slice(13);
           const sep = rest.indexOf(":");
@@ -1244,7 +1354,7 @@
         if (!line.startsWith("package:")) continue;
         const pkg = line.slice(8).trim();
         if (!isValidPkg(pkg)) continue;
-        okUids.add(currentUid);
+        pkgCountByUid.set(currentUid, (pkgCountByUid.get(currentUid) || 0) + 1);
         const key = makeKey(pkg, currentUid);
         if (seenKeys.has(key) || nextSystemInstances.has(key)) continue;
         if (!inSystem || classifyKnown(pkg) !== null || configuredPkgs.has(pkg)) {
@@ -1258,6 +1368,18 @@
 
       if (rawInstances.length === 0) {
         return null;
+      }
+
+      for (const uid of discoveredUids) {
+        if (
+          thirdPartyOkUids.has(uid) &&
+          systemOkUids.has(uid) &&
+          !thirdPartyErrUids.has(uid) &&
+          !systemErrUids.has(uid) &&
+          (pkgCountByUid.get(uid) || 0) > 0
+        ) {
+          okUids.add(uid);
+        }
       }
 
       const { labels, deferredLabelPkgs, cacheTs } = resolvePhase1Labels(uniquePkgs, configuredPkgs);
@@ -1274,7 +1396,10 @@
         nextSystemInstances,
         users,
         okUids,
-        allUsersEnumerated: discoveredUids.size > 0 && [...discoveredUids].every((u) => okUids.has(u)),
+        allUsersEnumerated:
+          usersListOk &&
+          discoveredUids.size > 0 &&
+          [...discoveredUids].every((u) => okUids.has(u)),
         uniquePkgs,
         labels,
         deferredLabelPkgs,
@@ -1287,20 +1412,23 @@
         return null;
       }
       try {
-        const userPkgs = parseKsuList(window.ksu.listPackages("user"));
-        const systemPkgs = parseKsuList(window.ksu.listPackages("system"));
+        const userPkgs = parseKsuListStrict(window.ksu.listPackages("user"));
+        const systemPkgs = parseKsuListStrict(window.ksu.listPackages("system"));
+        const bothListsValid = Array.isArray(userPkgs) && Array.isArray(systemPkgs);
+        const safeUserPkgs = userPkgs || [];
+        const safeSystemPkgs = systemPkgs || [];
         const uniquePkgs = new Set();
         const nextSystemInstances = new Map();
         const targetPkgs = [];
         const seen = new Set();
 
-        for (const pkg of userPkgs) {
+        for (const pkg of safeUserPkgs) {
           if (!isValidPkg(pkg) || seen.has(pkg)) continue;
           seen.add(pkg);
           uniquePkgs.add(pkg);
           targetPkgs.push(pkg);
         }
-        for (const pkg of systemPkgs) {
+        for (const pkg of safeSystemPkgs) {
           if (!isValidPkg(pkg) || seen.has(pkg)) continue;
           if (classifyKnown(pkg) !== null || configuredPkgs.has(pkg)) {
             seen.add(pkg);
@@ -1325,7 +1453,7 @@
             discovered,
             nextSystemInstances,
             users: new Map([[0, "主空间"]]),
-            okUids: new Set([0]),
+            okUids: bothListsValid ? new Set([0]) : new Set(),
             allUsersEnumerated: false,
             uniquePkgs,
             labels,
@@ -1736,12 +1864,14 @@
         let rawEntries = [];
         let configuredPkgs = new Set(["com.tencent.mobileqq"]);
         let execOk = true;
+        let readError = false;
         let useDefault = false;
         let parsedDiagLog = false;
         let pkgLines = [];
 
         if (res.errno !== 0) {
           execOk = false;
+          readError = true;
           useDefault = true;
         } else {
           const allLines = res.stdout.replace(/\r/g, "").split("\n");
@@ -1750,7 +1880,7 @@
             ? scopeEndIdx
             : allLines.findIndex((l) => {
                 const t = l.trim();
-                return t.startsWith("__USERMETA__:") || t.startsWith("__USER__:");
+                return t === "__USERS_OK__" || t.startsWith("__USERMETA__:") || t.startsWith("__USER__:");
               });
           const scopeLines = splitIdx >= 0 ? allLines.slice(0, splitIdx) : allLines;
           pkgLines = splitIdx >= 0 ? allLines.slice(scopeEndIdx >= 0 ? splitIdx + 1 : splitIdx) : [];
@@ -1760,6 +1890,10 @@
           configuredPkgs = parsedConf.configuredPkgs;
           useDefault = parsedConf.useDefault;
           parsedDiagLog = parsedConf.parsedDiagLog;
+          readError = parsedConf.readError;
+          if (readError) {
+            useDefault = true;
+          }
           if (useDefault) {
             configuredPkgs.add("com.tencent.mobileqq");
           }
@@ -1795,8 +1929,9 @@
         }
 
         const hints = new Map();
+        const nextWildcardRules = new Map();
         const parsedSet = new Set();
-        const canPruneUninstalled = execOk && !previewMode && installedMap.size > 0;
+        const canPruneUninstalled = execOk && !readError && !previewMode && installedMap.size > 0;
         const staleKeys = [];
         const autoPruneLines = [];
         const seenPruneLines = new Set();
@@ -1831,6 +1966,7 @@
                 }
               }
               if (matchedAny) {
+                nextWildcardRules.set(entry.pkg, { hint: entry.hint || "" });
                 pushPruneLine(entry.hint ? entry.pkg + "@all=" + entry.hint : entry.pkg + "@all");
               } else {
                 const fallbackKey = makeKey(entry.pkg, 0);
@@ -1839,6 +1975,7 @@
                 } else {
                   parsedSet.add(fallbackKey);
                   if (entry.hint) hints.set(fallbackKey, entry.hint);
+                  nextWildcardRules.set(entry.pkg, { hint: entry.hint || "" });
                   pushPruneLine(entry.hint ? entry.pkg + "@all=" + entry.hint : entry.pkg + "@all");
                 }
               }
@@ -1878,7 +2015,7 @@
             'chcon u:object_r:system_file:s0 "$TMP_PERSIST" 2>/dev/null || true',
             'mv -f "$TMP_PERSIST" "$PERSIST" || exit 1',
             'for dir in /data/adb/modules/impad_ultra_zygisk /data/adb/modules_update/impad_ultra_zygisk; do',
-            '  if [ -d "$dir" ]; then',
+            '  if [ -d "$dir" ] && [ ! -L "$dir" ]; then',
             '    TMP="$dir/.scope.conf.tmp.$$"',
             '    cp -f "$PERSIST" "$TMP" || exit 1',
             '    chown 0:0 "$TMP" 2>/dev/null || true',
@@ -1894,9 +2031,11 @@
           prunedPersisted = pruneRes.errno === 0 && pruneRes.stdout.includes("PRUNED_OK");
         }
 
+        configReadError = !execOk || readError;
         selectedSet = parsedSet;
         savedBaselineSet = prunedPersisted ? new Set(parsedSet) : new Set([...parsedSet, ...staleKeys]);
         savedHints = hints;
+        savedWildcardRules = nextWildcardRules;
         diagLogEnabled = parsedDiagLog;
         savedDiagLogEnabled = parsedDiagLog;
         setInitialLoading(false);
@@ -1904,13 +2043,17 @@
         rebuildSections();
         renderList();
 
-        if (!execOk || previewMode) {
+        if (!window.ksu || typeof window.ksu.exec !== "function") {
+          showBanner("未检测到 KernelSU WebUI 完整接口，当前以默认列表预览。", "warn");
+        } else if (configReadError) {
+          showBanner("读取现有配置失败，已禁止保存以防覆盖原配置，请点击「重试读取」。", "warn");
+        } else if (previewMode) {
           showBanner("未检测到 KernelSU WebUI 完整接口，当前以默认列表预览。", "warn");
         } else if (staleKeys.length > 0 && prunedPersisted) {
           showBanner("已自动清理 " + staleKeys.length + " 个已卸载应用的勾选记录", "ok");
         }
 
-        if (phase1Data) {
+        if (phase1Data && !configReadError) {
           runBackgroundEnrichment(
             gen,
             phase1Data.deferredLabelPkgs,
@@ -1956,17 +2099,85 @@
       });
     }
 
+    function shouldPreserveWildcardPkg(pkg, targetSelectedSet, baselineSet, wildcardRules) {
+      if (!wildcardRules.has(pkg)) return false;
+      let selectedCount = 0;
+      for (const k of targetSelectedSet) {
+        const parsed = parseKey(k);
+        if (parsed && parsed.pkg === pkg) selectedCount++;
+      }
+      if (selectedCount === 0) return false;
+      for (const [k, inst] of installedMap.entries()) {
+        if (inst.pkg === pkg && !targetSelectedSet.has(k)) {
+          return false;
+        }
+      }
+      for (const k of baselineSet) {
+        const parsed = parseKey(k);
+        if (parsed && parsed.pkg === pkg && !targetSelectedSet.has(k)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function parseSaveReceipt(stdout) {
+      let okCount = null;
+      let structured = null;
+      for (const rawLine of (stdout || "").replace(/\r/g, "").split("\n")) {
+        const line = rawLine.trim();
+        if (line.startsWith("__SAVE_RESULT__:")) {
+          const obj = {};
+          for (const part of line.slice(16).split(":")) {
+            const eq = part.indexOf("=");
+            if (eq > 0) {
+              const val = Number(part.slice(eq + 1));
+              if (Number.isFinite(val)) {
+                obj[part.slice(0, eq)] = val;
+              }
+            }
+          }
+          structured = obj;
+        } else if (line.startsWith("OK:")) {
+          const val = Number(line.slice(3).trim());
+          if (Number.isInteger(val) && val >= 0) {
+            okCount = val;
+          }
+        }
+      }
+      return {
+        written: structured && Number.isInteger(structured.written) ? structured.written : okCount,
+        persist: structured && Number.isInteger(structured.persist) ? structured.persist : null,
+        active: structured && Number.isInteger(structured.active) ? structured.active : null,
+        update: structured && Number.isInteger(structured.update) ? structured.update : null,
+        stopOk: structured && Number.isInteger(structured.stop_ok) ? structured.stop_ok : null,
+        stopFail: structured && Number.isInteger(structured.stop_fail) ? structured.stop_fail : 0,
+      };
+    }
+
     async function saveConfig() {
-      if (initialLoading) return;
+      if (initialLoading || configReadError || previewMode || saveInFlight) {
+        if (configReadError || previewMode) {
+          const msg = previewMode
+            ? "当前为预览模式，无法保存配置，请点击「重试读取」。"
+            : "读取现有配置失败，已禁止保存以防覆盖原配置，请点击「重试读取」。";
+          showBanner(msg, "warn");
+          ksuToast(previewMode ? "预览模式不可保存" : "配置读取失败，已禁止保存");
+        }
+        return;
+      }
+      saveInFlight = true;
       const btn = document.getElementById("btn-save");
       setButtonLoading(btn, true, "保存并重启中...", "保存");
       await waitNextPaint();
       try {
+        const submittedDiagLog = diagLogEnabled;
         const enabledKeys = [...selectedSet].filter(isValidKey);
+        const submittedSelectedSet = new Set(enabledKeys);
         const newlyDisabledKeys = [...savedBaselineSet].filter(
-          (k) => !selectedSet.has(k) && isValidKey(k)
+          (k) => !submittedSelectedSet.has(k) && isValidKey(k)
         );
-        const diagLogChanged = diagLogEnabled !== savedDiagLogEnabled;
+        const diagLogChanged = submittedDiagLog !== savedDiagLogEnabled;
         const changedSet = new Set();
         for (const k of enabledKeys) {
           if (!savedBaselineSet.has(k) || diagLogChanged) changedSet.add(k);
@@ -1977,11 +2188,31 @@
         const changedKeys = [...changedSet];
         const cacheCleanKeys = [...new Set([...enabledKeys, ...newlyDisabledKeys])];
 
+        const submittedWildcardRules = new Map();
+        for (const [pkg, rule] of savedWildcardRules.entries()) {
+          if (shouldPreserveWildcardPkg(pkg, submittedSelectedSet, savedBaselineSet, savedWildcardRules)) {
+            submittedWildcardRules.set(pkg, { hint: rule.hint || "" });
+          }
+        }
+
         const staticEntries = [];
         const probeKeys = [];
+        const emittedWildcardPkgs = new Set();
         for (const key of enabledKeys) {
           const { pkg } = parseKey(key);
-          if (classifyKnown(pkg) !== null) {
+          if (submittedWildcardRules.has(pkg)) {
+            if (emittedWildcardPkgs.has(pkg)) continue;
+            emittedWildcardPkgs.add(pkg);
+            const wildcardKey = pkg + "@all";
+            const wildcardHint = submittedWildcardRules.get(pkg)?.hint || savedHints.get(key) || "";
+            if (classifyKnown(pkg) !== null) {
+              staticEntries.push(wildcardKey);
+            } else if (wildcardHint) {
+              staticEntries.push(wildcardKey + "=" + wildcardHint);
+            } else {
+              probeKeys.push(wildcardKey);
+            }
+          } else if (classifyKnown(pkg) !== null) {
             staticEntries.push(key);
           } else if (savedHints.has(key)) {
             staticEntries.push(key + "=" + savedHints.get(key));
@@ -1991,7 +2222,7 @@
         }
 
         const printfArgs = ["'# I'\\''m Pad Ultra Zygisk scope'"];
-        if (diagLogEnabled) {
+        if (submittedDiagLog) {
           printfArgs.push("'" + DIAG_LOG_DIRECTIVE + "'");
         }
         for (const entry of staticEntries) {
@@ -2038,9 +2269,12 @@
           'chmod 0644 "$TMP_PERSIST"',
           'chcon u:object_r:system_file:s0 "$TMP_PERSIST" 2>/dev/null || true',
           'mv -f "$TMP_PERSIST" "$PERSIST" || exit 1',
+          'PERSIST_OK=1',
+          'ACTIVE_OK=0',
+          'UPDATE_OK=0',
           'WRITTEN=0',
           'for dir in /data/adb/modules/impad_ultra_zygisk /data/adb/modules_update/impad_ultra_zygisk; do',
-          '  if [ -d "$dir" ]; then',
+          '  if [ -d "$dir" ] && [ ! -L "$dir" ]; then',
           '    TMP="$dir/.scope.conf.tmp.$$"',
           '    cp -f "$PERSIST" "$TMP" || exit 1',
           '    chown 0:0 "$TMP" 2>/dev/null || true',
@@ -2048,18 +2282,36 @@
           '    chcon u:object_r:system_file:s0 "$TMP" 2>/dev/null || true',
           '    mv -f "$TMP" "$dir/scope.conf" || exit 1',
           '    WRITTEN=$((WRITTEN + 1))',
+          '    case "$dir" in',
+          '      */modules/impad_ultra_zygisk) ACTIVE_OK=1 ;;',
+          '      */modules_update/impad_ultra_zygisk) UPDATE_OK=1 ;;',
+          '    esac',
           '  fi',
           'done'
         );
+
+        if (cacheCleanKeys.length > 0 || newlyDisabledKeys.length > 0) {
+          lines.push(
+            'safe_code_cache_dir() {',
+            '  u="$1"; p="$2"',
+            '  udir="/data/user/$u"; adir="$udir/$p"; cdir="$adir/code_cache"',
+            '  [ -d "$udir" ] && [ ! -L "$udir" ] && [ -d "$adir" ] && [ ! -L "$adir" ] && [ -d "$cdir" ] && [ ! -L "$cdir" ]',
+            '}',
+            'safe_rm_file() { [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1"; }'
+          );
+        }
 
         if (cacheCleanKeys.length > 0) {
           lines.push(
             "for key in " + cacheCleanKeys.join(" ") + "; do",
             '  pkg="${key%@*}"; uid="${key#*@}"',
-            '  cdir="/data/user/$uid/$pkg/code_cache"',
-            diagLogEnabled
-              ? '  [ -d "$cdir" ] && rm -f "$cdir"/.oat_rt_*'
-              : '  [ -d "$cdir" ] && rm -f "$cdir"/.oat_rt_* "$cdir"/.oat_profile_log "$cdir"/.oat_profile_log.lock',
+            '  if safe_code_cache_dir "$uid" "$pkg"; then',
+            '    cdir="/data/user/$uid/$pkg/code_cache"',
+            '    for f in "$cdir"/.oat_rt_*; do safe_rm_file "$f"; done',
+            ...(submittedDiagLog
+              ? []
+              : ['    safe_rm_file "$cdir/.oat_profile_log"', '    safe_rm_file "$cdir/.oat_profile_log.lock"']),
+            '  fi',
             "done"
           );
         }
@@ -2068,25 +2320,39 @@
           lines.push(
             "for key in " + newlyDisabledKeys.join(" ") + "; do",
             '  pkg="${key%@*}"; uid="${key#*@}"',
-            '  cdir="/data/user/$uid/$pkg/code_cache"',
-            '  [ -d "$cdir" ] && rm -f "$cdir"/.oat_profile_meta "$cdir"/.oat_profile_meta.lock "$cdir"/.oat_profile_log "$cdir"/.oat_profile_log.lock',
+            '  if safe_code_cache_dir "$uid" "$pkg"; then',
+            '    cdir="/data/user/$uid/$pkg/code_cache"',
+            '    safe_rm_file "$cdir/.oat_profile_meta"',
+            '    safe_rm_file "$cdir/.oat_profile_meta.lock"',
+            '    safe_rm_file "$cdir/.oat_profile_log"',
+            '    safe_rm_file "$cdir/.oat_profile_log.lock"',
+            '  fi',
             "done"
           );
         }
 
+        lines.push('STOP_OK=0', 'STOP_FAIL=0');
         if (changedKeys.length > 0) {
           lines.push(
             "for key in " + changedKeys.join(" ") + "; do",
             '  pkg="${key%@*}"; uid="${key#*@}"',
-            '  am force-stop --user "$uid" "$pkg" >/dev/null 2>&1 || true',
+            '  if am force-stop --user "$uid" "$pkg" >/dev/null 2>&1; then',
+            '    STOP_OK=$((STOP_OK + 1))',
+            '  else',
+            '    STOP_FAIL=$((STOP_FAIL + 1))',
+            '  fi',
             "done"
           );
         }
 
-        lines.push('printf "OK:%d\\n" "$WRITTEN"');
+        lines.push(
+          'printf "__SAVE_RESULT__:persist=%d:active=%d:update=%d:written=%d:stop_ok=%d:stop_fail=%d\\n" "$PERSIST_OK" "$ACTIVE_OK" "$UPDATE_OK" "$WRITTEN" "$STOP_OK" "$STOP_FAIL"',
+          'printf "OK:%d\\n" "$WRITTEN"'
+        );
 
         const res = await ksuExec(lines.join("\n"));
-        if (res.errno === 0 && res.stdout.includes("OK:")) {
+        const receipt = parseSaveReceipt(res.stdout);
+        if (res.errno === 0 && Number.isInteger(receipt.written) && receipt.written > 0) {
           for (const rawLine of res.stdout.replace(/\r/g, "").split("\n")) {
             if (!rawLine.startsWith("__ENTRY__:")) continue;
             const entry = rawLine.slice(10).trim();
@@ -2094,15 +2360,30 @@
             if (eqIdx > 0) {
               const k = entry.slice(0, eqIdx).trim();
               const h = entry.slice(eqIdx + 1).trim();
-              if (isValidKey(k) && HINT_RE.test(h)) {
-                savedHints.set(k, h);
+              if (HINT_RE.test(h)) {
+                if (k.endsWith("@all")) {
+                  const wildcardPkg = k.slice(0, -4);
+                  if (isValidPkg(wildcardPkg) && submittedWildcardRules.has(wildcardPkg)) {
+                    submittedWildcardRules.set(wildcardPkg, { hint: h });
+                    for (const ck of enabledKeys) {
+                      const cp = parseKey(ck);
+                      if (cp && cp.pkg === wildcardPkg) {
+                        savedHints.set(ck, h);
+                      }
+                    }
+                  }
+                } else if (isValidKey(k)) {
+                  savedHints.set(k, h);
+                }
               }
             }
           }
-          for (const k of changedKeys) {
-            const st = runtimeStateMap.get(k);
-            if (st) {
-              runtimeStateMap.set(k, { ...st, running: false });
+          if (receipt.stopFail === 0) {
+            for (const k of changedKeys) {
+              const st = runtimeStateMap.get(k);
+              if (st) {
+                runtimeStateMap.set(k, { ...st, running: false });
+              }
             }
           }
           for (const k of newlyDisabledKeys) {
@@ -2111,25 +2392,42 @@
           }
           stateEpoch++;
           savedBaselineSet = new Set(enabledKeys);
-          savedDiagLogEnabled = diagLogEnabled;
+          savedDiagLogEnabled = submittedDiagLog;
+          savedWildcardRules = submittedWildcardRules;
           renderDiagLogButton();
           rebuildSections();
           renderList();
-          if (enabledKeys.some((k) => !runtimeStateMap.has(k))) {
+          if (receipt.stopFail > 0 || enabledKeys.some((k) => !runtimeStateMap.has(k))) {
             refreshRuntimeStates(true);
           }
-          const msg = changedKeys.length > 0
-            ? "已保存并重置 " + changedKeys.length + " 个变更实例"
-            : "已保存";
-          showBanner(msg, "ok");
-          ksuToast(msg);
+          let msg;
+          let kind = "ok";
+          if (changedKeys.length > 0 && receipt.stopFail > 0) {
+            const okPart = receipt.stopOk !== null ? "成功 " + receipt.stopOk + " 个，" : "";
+            msg = "配置已保存，但强停失败 " + receipt.stopFail + " 个（" + okPart + "请手动重启目标应用）";
+            kind = "warn";
+          } else if (changedKeys.length > 0) {
+            msg = "已保存并重置 " + changedKeys.length + " 个变更实例";
+          } else {
+            msg = "已保存";
+          }
+          showBanner(msg, kind);
+          ksuToast(kind === "warn" ? "已保存（部分强停失败）" : msg);
+        } else if (res.errno === 0 && receipt.written === 0) {
+          const zeroMsg = receipt.persist === 1
+            ? "保存未生效：仅更新持久备份，未找到活动模块或待升级模块目录（WRITTEN=0）。"
+            : "保存未生效：未写入任何模块配置目录（OK:0）。";
+          showBanner(zeroMsg, "warn");
+          ksuToast("保存未生效");
         } else {
           const errMsg = "保存失败 (errno=" + res.errno + "): " + (res.stderr || res.stdout || "unknown");
           showBanner(errMsg, "warn");
           ksuToast("保存失败");
         }
       } finally {
+        saveInFlight = false;
         setButtonLoading(btn, false, "保存并重启中...", "保存");
+        syncActionButtons();
       }
     }
 
@@ -2239,11 +2537,12 @@
             'echo "--- scope.conf ---"',
             'CONF=""',
             'for p in /data/adb/modules_update/impad_ultra_zygisk/scope.conf /data/adb/modules/impad_ultra_zygisk/scope.conf /data/adb/impad_ultra_scope.conf; do',
-            '  [ -f "$p" ] && CONF="$p" && break',
+            '  [ -f "$p" ] && [ ! -L "$p" ] && CONF="$p" && break',
             'done',
             'if [ -n "$CONF" ]; then',
             '  echo "path: $CONF"',
-            '  cat "$CONF"',
+            '  head -c 65536 "$CONF"',
+            '  echo ""',
             'else',
             '  echo "(not found)"',
             'fi',
@@ -2287,28 +2586,37 @@
             '      done',
             '      echo "[${pkg}@${uid}]"',
             '      echo "  pids: ${UID_PIDS:-none}"',
-            '      BASE="/data/user/${uid}/${pkg}"',
-            '      META="${BASE}/code_cache/.oat_profile_meta"',
-            '      if [ -f "$META" ]; then',
+            '      UDIR="/data/user/${uid}"',
+            '      BASE="${UDIR}/${pkg}"',
+            '      CDIR="${BASE}/code_cache"',
+            '      META="${CDIR}/.oat_profile_meta"',
+            '      if [ -L "$UDIR" ] || [ -L "$BASE" ] || [ -L "$CDIR" ] || [ -L "$META" ]; then',
+            '        echo "  cache: skipped (symlink)"',
+            '      elif [ -d "$CDIR" ] && [ -f "$META" ]; then',
             '        SZ=$(wc -c < "$META" 2>/dev/null | tr -d " ")',
-            '        FP=$(grep "^_fp=" "$META" 2>/dev/null | head -1 | cut -d= -f2-)',
-            '        KEYS=$(grep -v "^#" "$META" 2>/dev/null | grep "=" | cut -d= -f1 | grep -v "^_fp$" | tr "\\n" "," | sed "s/,$//")',
+            '        META_HEAD=$(head -c 8192 "$META" 2>/dev/null)',
+            '        FP=$(printf "%s\\n" "$META_HEAD" | grep "^_fp=" 2>/dev/null | head -1 | cut -d= -f2-)',
+            '        KEYS=$(printf "%s\\n" "$META_HEAD" | grep -v "^#" 2>/dev/null | grep "=" | cut -d= -f1 | grep -v "^_fp$" | tr "\\n" "," | sed "s/,$//")',
             '        echo "  cache: present (${SZ:-?}B) fp=${FP:-none} keys=${KEYS:-none}"',
             '      else',
             '        echo "  cache: missing"',
             '      fi',
             '      TINKER="${BASE}/tinker"',
-            '      if [ -d "$TINKER" ]; then',
+            '      if [ -L "$UDIR" ] || [ -L "$BASE" ] || [ -L "$TINKER" ]; then',
+            '        echo "  tinker: skipped (symlink)"',
+            '      elif [ -d "$TINKER" ]; then',
             '        PDIRS=$(ls -1 "$TINKER" 2>/dev/null | grep "^patch-" | tr "\\n" "," | sed "s/,$//")',
-            '        PINFO="no"; [ -f "$TINKER/patch.info" ] && PINFO="yes"',
+            '        PINFO="no"; [ -f "$TINKER/patch.info" ] && [ ! -L "$TINKER/patch.info" ] && PINFO="yes"',
             '        echo "  tinker: dir=present patch.info=${PINFO} patches=${PDIRS:-none}"',
             '      else',
             '        echo "  tinker: none"',
             '      fi',
-            '      DLOG="${BASE}/code_cache/.oat_profile_log"',
-            '      if [ -f "$DLOG" ]; then',
+            '      DLOG="${CDIR}/.oat_profile_log"',
+            '      if [ -L "$UDIR" ] || [ -L "$BASE" ] || [ -L "$CDIR" ] || [ -L "$DLOG" ]; then',
+            '        echo "  startup_log: skipped (symlink)"',
+            '      elif [ -d "$CDIR" ] && [ -f "$DLOG" ]; then',
             '        echo "  startup_log (tail 35):"',
-            '        tail -n 35 "$DLOG" 2>/dev/null | sed "s/^/    /"',
+            '        tail -c 65536 "$DLOG" 2>/dev/null | tail -n 35 | sed "s/^/    /"',
             '      elif [ "$DIAG_LOG" = "on" ]; then',
             '        echo "  startup_log: missing"',
             '      else',

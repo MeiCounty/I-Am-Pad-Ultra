@@ -2,6 +2,7 @@
 
 package io.github.ezta23x.impadultra.zygisk
 
+import android.annotation.SuppressLint
 import android.app.Application
 import android.app.Instrumentation
 import android.content.Context
@@ -32,6 +33,7 @@ object ZygiskEntry {
 
     @JvmStatic
     @Keep
+    @SuppressLint("PrivateApi", "SoonBlockedPrivateApi")
     fun init(
         processName: String,
         dexKitRegistered: Boolean,

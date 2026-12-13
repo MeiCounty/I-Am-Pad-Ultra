@@ -9,9 +9,7 @@ import com.highcapable.kavaref.extension.toClassOrNull
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
-import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.result.MethodData
-import org.luckypray.dexkit.wrap.DexMethod
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.Locale
@@ -226,26 +224,6 @@ internal fun XposedModule.hookToReturn(
         builder.setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
     }
     return builder.intercept { value }
-}
-
-internal fun XposedModule.hookAllToReturn(
-    methods: Iterable<Method>,
-    value: Any?,
-    protective: Boolean = false,
-) {
-    methods.forEach { hookToReturn(it, value, protective) }
-}
-
-internal fun XposedModule.hookDexMethodToReturn(
-    cache: DexMethodCache,
-    cacheKey: String,
-    classLoader: ClassLoader,
-    value: Any?,
-    protective: Boolean = false,
-    finder: DexKitBridge.() -> DexMethod,
-) {
-    val method = cache.findOrLoad(cacheKey, classLoader, finder)
-    hookToReturn(method, value, protective)
 }
 
 internal inline fun <T> Iterable<T>.singleUniqueByOrNull(

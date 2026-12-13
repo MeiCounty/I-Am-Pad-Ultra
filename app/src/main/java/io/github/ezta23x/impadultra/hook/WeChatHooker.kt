@@ -1,6 +1,6 @@
 package io.github.ezta23x.impadultra.hook
 
-import android.annotation.TargetApi
+import androidx.annotation.RequiresApi
 import android.app.Application
 import android.app.Instrumentation
 import android.content.Context
@@ -138,18 +138,26 @@ internal class WeChatHooker : AppHooker {
                 .anyMatch { isPadAuthCallerClass(it, workerProfileClass, loginUtilClass, manualAuthClass) }
         }
 
+        private val legacyStackCall: (String?, String?, String?, String?) -> Boolean = { wp, lu, ui, ma ->
+            shouldSpoofFoldableForStack(
+                frames = Throwable().stackTrace,
+                workerProfileClass = wp,
+                loginUtilClass = lu,
+                hookedUiClass = ui,
+                manualAuthClass = ma,
+            )
+        }
+
         private val defaultStackInspector = StackSpoofInspector(
             modernSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-            modern = { wp, lu, ui, ma -> ModernStackInspector.shouldSpoof(wp, lu, ui, ma) },
-            legacy = { wp, lu, ui, ma ->
-                shouldSpoofFoldableForStack(
-                    frames = Throwable().stackTrace,
-                    workerProfileClass = wp,
-                    loginUtilClass = lu,
-                    hookedUiClass = ui,
-                    manualAuthClass = ma,
-                )
+            modern = { wp, lu, ui, ma ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ModernStackInspector.shouldSpoof(wp, lu, ui, ma)
+                } else {
+                    legacyStackCall(wp, lu, ui, ma)
+                }
             },
+            legacy = legacyStackCall,
         )
     }
 
@@ -186,7 +194,7 @@ internal class WeChatHooker : AppHooker {
         }
     }
 
-    @TargetApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     internal object ModernStackInspector {
         private val walker: StackWalker = StackWalker.getInstance()
 

@@ -359,7 +359,7 @@ jobs:
           VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -1 | sed -E 's/[^0-9]//g')
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION_NAME="${VERSION_NAME:-${TAG#v}}"
-          EXISTING_UPDATE_JSON=$(gh api "repos/${REPO}/contents/impad-zygisk/update.json?ref=master" 2>/dev/null || true)
+          EXISTING_UPDATE_JSON=$(GH_TOKEN="$MAIN_TOKEN" gh api "repos/${MAIN_REPO}/contents/impad-zygisk/update.json?ref=master" 2>/dev/null || true)
           EXISTING_CODE=$(printf '%s' "$EXISTING_UPDATE_JSON" | python3 -c '
           import base64, json, sys
           try:
@@ -370,7 +370,7 @@ jobs:
               print(0)
           ')
           if [ "$VERSION_CODE" -lt "$EXISTING_CODE" ]; then
-            echo "Skipping update.json/changelog.md update: tag versionCode ($VERSION_CODE) < master versionCode ($EXISTING_CODE)."
+            echo "Skipping LSPosed repo sync: tag versionCode ($VERSION_CODE) < master versionCode ($EXISTING_CODE)."
             exit 0
           fi
           SHOP_TAG="${VERSION_CODE}-${VERSION_NAME}"

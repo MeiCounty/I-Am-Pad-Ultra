@@ -1,5 +1,6 @@
 package io.github.ezta23x.impadultra
 
+import android.os.Build
 import android.os.Process
 import android.util.Log
 import io.github.ezta23x.impadultra.core.AppHooker
@@ -46,7 +47,9 @@ class HookEntrance : XposedModule() {
         if (!param.isFirstPackage) {
             return
         }
-        if (runCatching { Process.isIsolated() }.getOrDefault(false)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            runCatching { Process.isIsolated() }.getOrDefault(false)
+        ) {
             return
         }
         val hooker = findHooker(param) ?: run {

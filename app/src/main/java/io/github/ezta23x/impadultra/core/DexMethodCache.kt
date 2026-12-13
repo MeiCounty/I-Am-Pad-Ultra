@@ -1,5 +1,6 @@
 package io.github.ezta23x.impadultra.core
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -209,22 +210,13 @@ internal class DexMethodCache private constructor(
     @Volatile
     private var initialized = false
 
-    fun findOrLoad(
-        cacheKey: String,
+    @SuppressLint("DuplicateCreateDexKit")
+    private inline fun <T> withDexKitBridge(
         classLoader: ClassLoader,
-        finder: DexKitBridge.() -> DexMethod,
-    ): Method = synchronized(lock) {
-        ensureLoaded()
-        loadCachedMethod(cacheKey, classLoader)?.let { return it }
-
+        block: (DexKitBridge) -> T,
+    ): T {
         DexKitLoader.ensureLoaded()
-        val foundMethod = DexKitBridge.create(classLoader, true).use { bridge ->
-            bridge.finder()
-        }
-        val method = foundMethod.getMethodInstance(classLoader)
-        putAndFlush(cacheKey, foundMethod.serialize())
-        logger(Log.DEBUG, TAG, "Resolved [$cacheKey]: $method")
-        return method
+        return DexKitBridge.create(classLoader, true).use(block)
     }
 
     internal data class ResolvedMethods(
@@ -261,8 +253,7 @@ internal class DexMethodCache private constructor(
             return ResolvedMethods(partitioned.resolved, partitioned.resolvedOptional)
         }
 
-        DexKitLoader.ensureLoaded()
-        return DexKitBridge.create(classLoader, true).use { bridge ->
+        return withDexKitBridge(classLoader) { bridge ->
             val combined = resolveAndRecordMissing(bridge, classLoader, partitioned)
             flushProps()
             combined
@@ -296,8 +287,7 @@ internal class DexMethodCache private constructor(
             return ResolvedHooks(partitioned.resolved, partitioned.resolvedOptional, cachedCallers)
         }
 
-        DexKitLoader.ensureLoaded()
-        DexKitBridge.create(classLoader, true).use { bridge ->
+        return withDexKitBridge(classLoader) { bridge ->
             val combined = resolveAndRecordMissing(
                 bridge = bridge,
                 classLoader = classLoader,
@@ -332,7 +322,7 @@ internal class DexMethodCache private constructor(
                 )
             }
             flushProps()
-            return ResolvedHooks(combined.methods, combined.optionalMethods, callerExecutables.values.toList())
+            ResolvedHooks(combined.methods, combined.optionalMethods, callerExecutables.values.toList())
         }
     }
 

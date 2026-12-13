@@ -7,7 +7,7 @@ import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hasAnyClass
-import io.github.ezta23x.impadultra.core.hookAllToReturn
+import io.github.ezta23x.impadultra.core.hookToReturn
 import io.github.ezta23x.impadultra.core.isIgnoredAuxProcess
 import io.github.ezta23x.impadultra.core.matchesPackageFamily
 import io.github.libxposed.api.XposedInterface
@@ -104,12 +104,27 @@ internal class XhsHooker : AppHooker {
                 }.map { it.self }.filter(isHookable)
             }.getOrDefault(emptyList())
 
-            runCatching { module.hookAllToReturn(deviceTypeMethods, PAD_DEVICE_TYPE, protective = true) }
-                .onFailure { module.log(Log.WARN, TAG, "XHS getDeviceType hook failed: ${it.message}") }
-            runCatching { module.hookAllToReturn(savedDeviceTypeMethods, PAD_DEVICE_TYPE, protective = true) }
-                .onFailure { module.log(Log.WARN, TAG, "XHS getSavedDeviceType hook failed: ${it.message}") }
-            runCatching { module.hookAllToReturn(predictPadMethods, true, protective = true) }
-                .onFailure { module.log(Log.WARN, TAG, "XHS predictPad hook failed: ${it.message}") }
+            fun hookEachToReturn(
+                methods: List<java.lang.reflect.Method>,
+                value: Any?,
+                label: String,
+            ): Int {
+                var installed = 0
+                methods.forEach { method ->
+                    runCatching {
+                        module.hookToReturn(method, value, protective = true)
+                        installed++
+                    }.onFailure {
+                        module.log(Log.WARN, TAG, "XHS $label hook failed ($method): ${it.message}")
+                    }
+                }
+                return installed
+            }
+
+            val deviceTypeInstalled = hookEachToReturn(deviceTypeMethods, PAD_DEVICE_TYPE, "getDeviceType")
+            val savedDeviceTypeInstalled = hookEachToReturn(savedDeviceTypeMethods, PAD_DEVICE_TYPE, "getSavedDeviceType")
+            val predictPadInstalled = hookEachToReturn(predictPadMethods, true, "predictPad")
+            var updateCloudInstalled = 0
             updateCloudMethods.forEach { method ->
                 runCatching {
                     module.hook(method)
@@ -117,6 +132,7 @@ internal class XhsHooker : AppHooker {
                         .intercept { chain ->
                             chain.proceed(arrayOf<Any>(PAD_DEVICE_TYPE))
                         }
+                    updateCloudInstalled++
                 }.onFailure {
                     module.log(Log.WARN, TAG, "XHS updateCloudDeviceType hook failed ($method): ${it.message}")
                 }
@@ -125,10 +141,10 @@ internal class XhsHooker : AppHooker {
             module.log(
                 Log.INFO,
                 TAG,
-                "Installed XHS pad hooks: getDeviceType=${deviceTypeMethods.size}, " +
-                    "getSavedDeviceType=${savedDeviceTypeMethods.size}, " +
-                    "predictPad=${predictPadMethods.size}, " +
-                    "updateCloudDeviceType=${updateCloudMethods.size}",
+                "Installed XHS pad hooks: getDeviceType=$deviceTypeInstalled/${deviceTypeMethods.size}, " +
+                    "getSavedDeviceType=$savedDeviceTypeInstalled/${savedDeviceTypeMethods.size}, " +
+                    "predictPad=$predictPadInstalled/${predictPadMethods.size}, " +
+                    "updateCloudDeviceType=$updateCloudInstalled/${updateCloudMethods.size}",
             )
         }
     }

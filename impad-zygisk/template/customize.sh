@@ -264,9 +264,19 @@ chmod 0644 "$PERSIST_SCOPE" 2>/dev/null || true
 DIAG_ON=false
 tr -d "\r" < "$MODPATH/scope.conf" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -qx '# @diag_log=1' 2>/dev/null && DIAG_ON=true
 
+is_no_dexkit_pkg() {
+  pkg="$1"
+  hint="$2"
+  case "$hint" in
+    qq|pdd|nodexkit) return 0 ;;
+  esac
+  printf "%s\n" "$pkg" | grep -Eq '(^|[^A-Za-z0-9])(com\.tencent\.mobileqq|com\.tencent\.tim|com\.xunmeng\.pinduoduo|com\.tencent\.wework|com\.xingin\.xhs)($|[^A-Za-z])'
+}
+
 clean_code_cache_dir() {
   uid="$1"
   pkg="$2"
+  clear_meta="${3:-0}"
   udir="/data/user/${uid}"
   adir="${udir}/${pkg}"
   cdir="${adir}/code_cache"
@@ -276,6 +286,11 @@ clean_code_cache_dir() {
   for f in "$cdir"/.oat_rt_*; do
     [ -f "$f" ] && [ ! -L "$f" ] && rm -f "$f"
   done
+  if [ "$clear_meta" = "1" ]; then
+    for f in "$cdir/.oat_profile_meta" "$cdir/.oat_profile_meta.lock"; do
+      [ -f "$f" ] && [ ! -L "$f" ] && rm -f "$f"
+    done
+  fi
   if [ "$DIAG_ON" != true ]; then
     for f in "$cdir/.oat_profile_log" "$cdir/.oat_profile_log.lock"; do
       [ -f "$f" ] && [ ! -L "$f" ] && rm -f "$f"
@@ -288,6 +303,10 @@ if [ -f "$MODPATH/scope.conf" ] && [ ! -L "$MODPATH/scope.conf" ]; then
     line=$(printf "%s" "$raw_line" | tr -d "\r" | sed "s/#.*//;s/^[[:space:]]*//;s/[[:space:]]*$//")
     [ -n "$line" ] || continue
     target=$(printf "%s" "${line%%=*}" | sed "s/[[:space:]]*$//")
+    hint=""
+    case "$line" in
+      *=*) hint=$(printf "%s" "${line#*=}" | sed "s/^[[:space:]]*//;s/[[:space:]]*$//" | tr '[:upper:]' '[:lower:]') ;;
+    esac
     case "$target" in
       *@*) pkg="${target%@*}"; uid_spec="${target#*@}" ;;
       *) pkg="$target"; uid_spec="all" ;;
@@ -295,18 +314,22 @@ if [ -f "$MODPATH/scope.conf" ] && [ ! -L "$MODPATH/scope.conf" ]; then
     case "$pkg" in
       ""|*/*|*..*|*[[:space:]]*) continue ;;
     esac
+    clear_meta=0
+    if is_no_dexkit_pkg "$pkg" "$hint"; then
+      clear_meta=1
+    fi
     if [ "$uid_spec" = "all" ] || [ "$uid_spec" = "ALL" ]; then
       for udir in /data/user/[0-9]*; do
         [ -d "$udir" ] && [ ! -L "$udir" ] || continue
         uid="${udir##*/}"
         case "$uid" in ""|*[!0-9]*) continue ;; esac
-        clean_code_cache_dir "$uid" "$pkg"
+        clean_code_cache_dir "$uid" "$pkg" "$clear_meta"
       done
     else
       case "$uid_spec" in
         ""|*[!0-9]*) continue ;;
       esac
-      clean_code_cache_dir "$uid_spec" "$pkg"
+      clean_code_cache_dir "$uid_spec" "$pkg" "$clear_meta"
     fi
   done < "$MODPATH/scope.conf"
 fi

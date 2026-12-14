@@ -1,6 +1,6 @@
 [package]
 name = "impad-zygisk"
-version = "1.6.4-pre.2"
+version = "1.6.4"
 edition = "2024"
 
 [lib]

@@ -3,5 +3,5 @@ name=${moduleName}
 version=${versionName}
 versionCode=${versionCode}
 author=yocolus
-description=在手机端启用平板多端协同登录（支持 QQ、TIM、微信等应用及分身，可在 WebUI 按需勾选）。
+description=I'm Pad Ultra — Zygisk mode. 全部宿主默认关闭，可在 KernelSU WebUI 按应用独立开关 11 宿主。
 updateJson=https://raw.githubusercontent.com/yocolus/I-Am-Pad-Ultra/master/impad-zygisk/update.json

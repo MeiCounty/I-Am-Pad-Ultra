@@ -560,8 +560,8 @@
     const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
     const HINT_RE = /^[a-z]+$/;
 
-    let selectedSet = new Set(["com.tencent.mobileqq@0"]);
-    let savedBaselineSet = new Set(["com.tencent.mobileqq@0"]);
+    let selectedSet = new Set();
+    let savedBaselineSet = new Set();
     let savedHints = new Map();
     let savedWildcardRules = new Map();
     let diagLogEnabled = false;
@@ -1863,7 +1863,7 @@
         if (gen !== loadGeneration) return;
 
         let rawEntries = [];
-        let configuredPkgs = new Set(["com.tencent.mobileqq"]);
+        let configuredPkgs = new Set();
         let execOk = true;
         let readError = false;
         let useDefault = false;
@@ -1945,16 +1945,7 @@
         }
 
         if (useDefault) {
-          let added = false;
-          for (const [key, inst] of installedMap.entries()) {
-            if (inst.pkg === "com.tencent.mobileqq") {
-              parsedSet.add(key);
-              added = true;
-            }
-          }
-          if (!added && !canPruneUninstalled) {
-            parsedSet.add("com.tencent.mobileqq@0");
-          }
+          // 默认全关：上游缺省启用 QQ 的行为已按本地要求移除
         } else {
           for (const entry of rawEntries) {
             if (entry.userScope === "all") {

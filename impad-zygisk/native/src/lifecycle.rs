@@ -265,7 +265,7 @@ const DEXKIT_REL_PATH: &str = "payload/libdexkit64.so";
 #[cfg(target_pointer_width = "32")]
 const DEXKIT_REL_PATH: &str = "payload/libdexkit32.so";
 
-const DEFAULT_ENABLED_ROOTS: &[&str] = &["com.tencent.mobileqq"];
+const DEFAULT_ENABLED_ROOTS: &[&str] = &[];
 const SCOPE_CONF_REL_PATH: &CStr = c"scope.conf";
 const DIAG_LOG_DIRECTIVE: &str = "# @diag_log=1";
 
@@ -877,10 +877,11 @@ mod tests {
     }
 
     #[test]
-    fn default_scope_enables_only_qq_on_missing_and_fails_closed_on_error() {
+    fn default_scope_enables_nothing_and_fails_closed_on_error() {
+        // 默认全关：缺少 scope.conf 时不默认启用任何宿主（含 QQ）。
         assert_eq!(
             resolve_enabled_host("com.tencent.mobileqq", 0, &ScopeConfRead::Missing),
-            Some(HostKind::QqCow)
+            None
         );
         assert_eq!(
             resolve_enabled_host("com.tencent.mm", 0, &ScopeConfRead::Missing),

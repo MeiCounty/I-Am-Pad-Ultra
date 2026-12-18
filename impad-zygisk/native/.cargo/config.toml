@@ -1,11 +1,9 @@
 # Android NDK linker configuration for cross-compiling impad-zygisk.
-# CI (.github/workflows/android.yml) generates toolchain paths from $ANDROID_NDK_HOME.
-# For local builds, configure NDK llvm-ar and target clang paths below, e.g.:
-#
-# [target.aarch64-linux-android]
-# ar = "/path/to/android-ndk/toolchains/llvm/prebuilt/<host>/bin/llvm-ar"
-# linker = "/path/to/android-ndk/toolchains/llvm/prebuilt/<host>/bin/aarch64-linux-android27-clang"
-#
-# [target.armv7-linux-androideabi]
-# ar = "/path/to/android-ndk/toolchains/llvm/prebuilt/<host>/bin/llvm-ar"
-# linker = "/path/to/android-ndk/toolchains/llvm/prebuilt/<host>/bin/armv7a-linux-androideabi27-clang"
+
+[target.aarch64-linux-android]
+ar = "/home/user/Doubao/chats/38457647018767106/tools/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+linker = "/home/user/Doubao/chats/38457647018767106/tools/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android27-clang"
+
+[target.armv7-linux-androideabi]
+ar = "/home/user/Doubao/chats/38457647018767106/tools/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+linker = "/home/user/Doubao/chats/38457647018767106/tools/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi27-clang"

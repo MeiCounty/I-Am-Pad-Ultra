@@ -1,5 +1,7 @@
 #!/system/bin/sh
 
 # I'm Pad Ultra Zygisk 模块卸载清理。
-rm -f /data/adb/impad_ultra_scope.conf
+rm -rf /data/adb/modules/impad_ultra_zygisk/apps
+rm -rf /data/adb/modules/impad_ultra_zygisk/sig
+rm -rf /data/adb/modules/impad_ultra_zygisk/model
 exit 0

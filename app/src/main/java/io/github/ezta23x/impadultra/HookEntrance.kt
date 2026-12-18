@@ -41,7 +41,7 @@ class HookEntrance : XposedModule() {
         if (runCatching { Process.isIsolated() }.getOrDefault(false)) {
             return
         }
-        val processName = ProcessResolver.resolve(moduleProcessName)
+        val processName = ProcessResolver.resolve(moduleProcessName ?: runCatching { param.processName }.getOrNull())
         hookers.firstOrNull { it.matches(param) }?.hook(this, param, processName)
     }
 }

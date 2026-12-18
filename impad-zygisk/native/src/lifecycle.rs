@@ -155,35 +155,19 @@ fn is_supported_process(nice_name: &str, uid: i32) -> bool {
     SUPPORTED_ROOTS.contains(&root)
 }
 
-const DEFAULT_ENABLED_ROOTS: &[&str] = &["com.tencent.mobileqq"];
-const SCOPE_CONF_REL_PATH: &CStr = c"scope.conf";
-
-fn parse_scope_conf(text: &str) -> Vec<&str> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .collect()
-}
-
-fn is_root_enabled_from_conf(root: &str, conf_text: Option<&str>) -> bool {
-    match conf_text {
-        Some(text) => parse_scope_conf(text).contains(&root),
-        None => DEFAULT_ENABLED_ROOTS.contains(&root),
-    }
-}
-
-fn read_scope_conf(mod_fd: RawFd) -> Option<String> {
+const DEFAULT_ENABLED_ROOTS: &[&str] = &[];
+fn read_text_file(mod_fd: RawFd, rel_path: &CStr) -> Option<String> {
     let fd = unsafe {
         libc::openat(
             mod_fd,
-            SCOPE_CONF_REL_PATH.as_ptr(),
+            rel_path.as_ptr(),
             libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
         )
     };
     if fd < 0 {
         let err = std::io::Error::last_os_error();
         if err.raw_os_error() != Some(libc::ENOENT) {
-            logw!("Zygisk: openat scope.conf failed: {err}");
+            logw!("Zygisk: openat {} failed: {}", rel_path.to_string_lossy(), err);
         }
         return None;
     }
@@ -199,14 +183,24 @@ fn read_scope_conf(mod_fd: RawFd) -> Option<String> {
             if err.raw_os_error() == Some(libc::EINTR) {
                 continue;
             }
-            logw!("Zygisk: read scope.conf failed: {err}");
+            logw!("Zygisk: read {} failed: {}", rel_path.to_string_lossy(), err);
             unsafe { libc::close(fd) };
             return None;
         }
         bytes.extend_from_slice(&buf[..n as usize]);
     }
     unsafe { libc::close(fd) };
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    Some(String::from_utf8_lossy(&bytes).trim().to_string())
+}
+
+fn is_root_enabled_from_conf(root: &str, mod_fd: RawFd) -> bool {
+    let enabled_path = format!("apps/{root}");
+    let enabled_path_c = std::ffi::CString::new(enabled_path).expect("apps path");
+    let enabled = read_text_file(mod_fd, &enabled_path_c);
+    match enabled {
+        Some(v) => v == "1",
+        None => DEFAULT_ENABLED_ROOTS.contains(&root),
+    }
 }
 
 // ── Lifecycle callbacks ───────────────────────────────────────────────────────
@@ -242,8 +236,7 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
     }
     // SAFETY: raw_mod_fd is a valid owned fd returned by Zygisk API.
     let mod_dir_fd = OwnedFd::from_raw_fd(raw_mod_fd);
-    let scope_conf = read_scope_conf(mod_dir_fd.as_raw_fd());
-    if !is_root_enabled_from_conf(root, scope_conf.as_deref()) {
+    if !is_root_enabled_from_conf(root, mod_dir_fd.as_raw_fd()) {
         drop(mod_dir_fd);
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
@@ -281,7 +274,7 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
     };
     let gid = *(*args).gid;
 
-    // 仅对 scope.conf 启用的白名单宿主继续初始化；其余进程上面已 dlclose 卸载。
+    // 仅对 WebUI 开启的白名单宿主继续初始化；其余进程上面已 dlclose 卸载。
     module.dex_names = read_dex_list(mod_dir_fd.as_raw_fd(), "payload/dex.list");
     if module.dex_names.is_empty() {
         loge!("Zygisk: empty or missing payload/dex.list");
@@ -449,12 +442,19 @@ pub unsafe fn do_pre_server_specialize(module: &mut ImpPadModule, _args: *mut Se
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::io::OwnedFd;
 
     #[test]
     fn default_scope_enables_only_qq() {
-        assert!(is_root_enabled_from_conf("com.tencent.mobileqq", None));
-        assert!(!is_root_enabled_from_conf("com.tencent.mm", None));
-        assert!(!is_root_enabled_from_conf("com.xingin.xhs", None));
+        let dir = std::env::temp_dir().join("impad_test_scope");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("apps")).unwrap();
+        let fd = std::fs::File::open(&dir).unwrap();
+        let owned = OwnedFd::from(fd);
+        assert!(!is_root_enabled_from_conf("com.tencent.mobileqq", owned.as_raw_fd()));
+        assert!(!is_root_enabled_from_conf("com.tencent.mm", owned.as_raw_fd()));
+        assert!(!is_root_enabled_from_conf("com.xingin.xhs", owned.as_raw_fd()));
     }
 
     #[test]

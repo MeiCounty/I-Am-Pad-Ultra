@@ -38,7 +38,7 @@ object ModuleActivator {
             val loadedParam = synthesizeModuleLoadedParam(resolvedProc, moduleLoader)
             entrance.onModuleLoaded(loadedParam)
 
-            val readyParam = synthesizePackageReadyParam(appInfo, hostLoader, moduleLoader)
+            val readyParam = synthesizePackageReadyParam(appInfo, hostLoader, moduleLoader, resolvedProc)
             entrance.onPackageReady(readyParam)
 
             Log.i(TAG, "impadultra module started for ${appInfo.packageName} (process=$resolvedProc)")
@@ -72,6 +72,7 @@ object ModuleActivator {
         appInfo: ApplicationInfo,
         hostLoader: ClassLoader,
         ifaceLoader: ClassLoader,
+        processName: String,
     ): XposedModuleInterface.PackageReadyParam {
         val pkg = appInfo.packageName.orEmpty()
         return Proxy.newProxyInstance(
@@ -83,6 +84,7 @@ object ModuleActivator {
                 "hashCode" -> pkg.hashCode()
                 "equals" -> (args?.firstOrNull() === proxy)
                 "getPackageName" -> pkg
+                "getProcessName" -> processName
                 "getApplicationInfo" -> appInfo
                 "getClassLoader", "getDefaultClassLoader" -> hostLoader
                 "isFirstPackage" -> java.lang.Boolean.TRUE

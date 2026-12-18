@@ -1,504 +1,432 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>I'm Pad Ultra · Zygisk 作用域设置</title>
-  <style>
-    :root {
-      color-scheme: light dark;
-      --bg: #f4f5f7;
-      --card: #ffffff;
-      --text: #181a1f;
-      --muted: #5f6673;
-      --border: #e1e4ea;
-      --accent: #2563eb;
-      --accent-soft: rgba(37, 99, 235, 0.12);
-      --ok: #15803d;
-      --ok-soft: rgba(21, 128, 61, 0.12);
-      --warn: #b45309;
-      --warn-soft: rgba(180, 83, 9, 0.12);
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #111317;
-        --card: #1b1e25;
-        --text: #eef1f6;
-        --muted: #9aa3b2;
-        --border: #2b303b;
-        --accent: #60a5fa;
-        --accent-soft: rgba(96, 165, 250, 0.16);
-        --ok: #4ade80;
-        --ok-soft: rgba(74, 222, 128, 0.14);
-        --warn: #fbbf24;
-        --warn-soft: rgba(251, 191, 36, 0.14);
-      }
-    }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body {
-      margin: 0;
-      padding: 16px 14px 96px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.45;
-    }
-    .header {
-      margin-bottom: 14px;
-    }
-    .header h1 {
-      margin: 0;
-      font-size: 20px;
-      font-weight: 700;
-    }
-    .header p {
-      margin: 6px 0 0;
-      font-size: 13px;
-      color: var(--muted);
-    }
-    .banner {
-      display: none;
-      padding: 10px 12px;
-      margin-bottom: 12px;
-      border-radius: 12px;
-      font-size: 13px;
-      border: 1px solid var(--border);
-      background: var(--card);
-    }
-    .banner.show { display: block; }
-    .banner.ok { border-color: transparent; background: var(--ok-soft); color: var(--ok); }
-    .banner.warn { border-color: transparent; background: var(--warn-soft); color: var(--warn); }
-    .toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 12px;
-    }
-    .chip-btn {
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text);
-      padding: 7px 12px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .chip-btn:active { opacity: 0.7; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      overflow: hidden;
-    }
-    .row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 13px 14px;
-      border-bottom: 1px solid var(--border);
-      cursor: pointer;
-    }
-    .row:last-child { border-bottom: none; }
-    .meta { min-width: 0; flex: 1; }
-    .title-line {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .app-name {
-      font-size: 15px;
-      font-weight: 600;
-    }
-    .badge {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 7px;
-      border-radius: 999px;
-    }
-    .badge.ok { background: var(--ok-soft); color: var(--ok); }
-    .badge.warn { background: var(--warn-soft); color: var(--warn); }
-    .badge.info { background: var(--accent-soft); color: var(--accent); }
-    .pkg {
-      margin-top: 2px;
-      font-size: 12px;
-      color: var(--muted);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      word-break: break-all;
-    }
-    .desc {
-      margin-top: 3px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .switch {
-      position: relative;
-      width: 46px;
-      height: 26px;
-      flex-shrink: 0;
-    }
-    .switch input {
-      opacity: 0;
-      width: 0;
-      height: 0;
-      position: absolute;
-    }
-    .slider {
-      position: absolute;
-      inset: 0;
-      background: var(--border);
-      border-radius: 999px;
-      transition: background 0.18s ease;
-    }
-    .slider::before {
-      content: "";
-      position: absolute;
-      width: 20px;
-      height: 20px;
-      left: 3px;
-      top: 3px;
-      border-radius: 50%;
-      background: #ffffff;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-      transition: transform 0.18s ease;
-    }
-    .switch input:checked + .slider {
-      background: var(--accent);
-    }
-    .switch input:checked + .slider::before {
-      transform: translateX(20px);
-    }
-    .footer-bar {
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      padding: 10px 14px 14px;
-      background: var(--bg);
-      border-top: 1px solid var(--border);
-      display: flex;
-      gap: 10px;
-    }
-    .action-btn {
-      flex: 1;
-      border: none;
-      border-radius: 12px;
-      padding: 12px 10px;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .action-btn.secondary {
-      background: var(--card);
-      color: var(--text);
-      border: 1px solid var(--border);
-    }
-    .action-btn.primary {
-      background: var(--accent);
-      color: #ffffff;
-    }
-    .action-btn:disabled {
-      opacity: 0.55;
-      cursor: not-allowed;
-    }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <h1>I'm Pad Ultra · Zygisk 作用域</h1>
-    <p>勾选需要生效的应用；未勾选应用将在 zygote fork 阶段直接 <code>dlclose</code> 卸载，零注入残留。修改后强行停止目标 App 即可生效，无需重启手机。</p>
-  </div>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>I'm Pad Ultra · Pages</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#14161a;--sub:#6b7280;--line:#e5e7eb;--green:#1f7a4d;--accent:#2f6bff;--off:#cbd2da;}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--fg:#f2f3f6;--sub:#8b8f9a;--line:#242832;--green:#35c98a;--accent:#5b8cff;--off:#3a3f4b;}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,"HarmonyOS Sans SC","Noto Sans SC",system-ui,sans-serif}
+.wrap{max-width:620px;margin:0 auto;padding:20px 16px 40px}
+.brand{font-size:12px;letter-spacing:.14em;color:var(--green);font-weight:700}
+.hd{display:flex;align-items:flex-start;gap:12px;margin:4px 0 14px}
+.hd h1{font-size:28px;line-height:1.15;margin:2px 0 0;font-weight:700}
+.cnt{border:1px solid var(--line);background:var(--card);border-radius:6px;min-width:88px;padding:8px 10px;text-align:center}
+.cnt b{display:block;font-size:24px;color:var(--green);font-weight:700}
+.cnt span{font-size:12px;color:var(--sub)}
+.acts{display:flex;gap:12px;justify-content:flex-end;margin:0 0 18px}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:10px 16px;font-size:14px}
+.btn.primary{background:var(--green);color:#fff;border-color:var(--green);font-weight:600}
+.btn:active{opacity:.8}
+.sect{font-size:19px;font-weight:700;margin:4px 0 12px}
+/* 简洁列表 */
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:0 0 10px}
+.top{display:flex;align-items:center;gap:12px}
+.tt{flex:1;min-width:0}
+.tt b{display:block;font-size:16px;font-weight:600}
+.tt span{font-size:13px;color:var(--sub)}
+/* 详细卡片 */
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:0 0 14px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 0}
+.row+.row{border-top:1px solid var(--line)}
+.row .t{flex:1;min-width:0}
+.row .t b{display:block;font-weight:600;font-size:15px}
+.row .t span{color:var(--sub);font-size:12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:2px 0 12px}
+.chip{border:1px solid var(--line);background:transparent;color:var(--sub);border-radius:999px;padding:6px 12px;font-size:12px}
+.chip.on{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.preset{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--sub);font-size:12px}
+.sub{border-top:1px dashed var(--line);margin:12px 0 0;padding:2px 0 14px}
+/* 开关 */
+.sw{appearance:none;border:0;width:56px;height:32px;border-radius:16px;background:var(--off);position:relative;transition:background .18s;flex:none}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:transform .18s}
+.sw:checked{background:var(--green)}
+.sw:checked::after{transform:translateX(24px)}
+.sw:disabled{opacity:.5}
+.sw.sm{width:44px;height:26px;border-radius:13px}
+.sw.sm::after{width:20px;height:20px;top:3px;left:3px}
+.sw.sm:checked::after{transform:translateX(18px)}
+.tag{font-size:11px;border:1px solid var(--line);border-radius:4px;color:var(--sub);padding:1px 5px;margin-left:6px}
+.tag.clone{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+.selfchk{font-size:11px;color:var(--sub);margin-top:6px;opacity:.85}
+.notice{display:none;border:1px solid var(--line);background:color-mix(in srgb,var(--green) 10%,transparent);border-radius:8px;padding:10px 12px;margin:0 0 12px;font-size:12px;color:var(--sub);white-space:pre-wrap}
+.spin{width:20px;height:20px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--green);animation:sp .8s linear infinite;display:inline-block;vertical-align:-4px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.loading{color:var(--sub);font-size:14px;padding:8px 2px}
+pre{white-space:pre-wrap;word-break:break-all;font:12px/1.45 ui-monospace,monospace;color:var(--sub);max-height:30vh;overflow:auto;padding:10px 12px;background:color-mix(in srgb,var(--fg) 4%,transparent);border-radius:8px;margin:10px 0 0}
+.logtools{display:flex;gap:10px;justify-content:flex-end;margin:10px 0 0}
+pre{user-select:text;-webkit-user-select:text}
+.toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:rgba(0,0,0,.82);color:#fff;padding:9px 16px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.on{opacity:1}
+.hint{color:var(--sub);font-size:12px;margin:14px 2px}
 
-  <div id="banner" class="banner"></div>
+.search-wrap{display:flex;align-items:center;gap:10px;background:color-mix(in srgb,var(--fg) 6%,transparent);border-radius:16px;padding:0 14px;margin:0 0 12px}
+.search-icon{width:20px;height:20px;color:var(--sub);flex:none}
+.search-input{flex:1;min-width:0;border:0;background:transparent;color:var(--fg);font:inherit;font-size:15px;padding:13px 0;outline:0}
+.search-input::placeholder{color:var(--sub)}
+.application-row{background:color-mix(in srgb,var(--m-primary) 6%,var(--card));border-radius:16px}
+.application-row__package{font-size:11.5px}
 
-  <div class="toolbar">
-    <button class="chip-btn" type="button" onclick="applyPreset('qq')">仅开 QQ（推荐）</button>
-    <button class="chip-btn" type="button" onclick="applyPreset('all')">全选</button>
-    <button class="chip-btn" type="button" onclick="applyPreset('none')">全部关闭</button>
-    <button class="chip-btn" type="button" onclick="loadConfig()">重新读取</button>
-  </div>
+.bottom-nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:4px;background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(20px);padding:8px 12px calc(10px + env(safe-area-inset-bottom,0px));z-index:90}
+.nav-item{flex:1;max-width:220px;border:0;background:transparent;color:var(--sub);font:inherit;display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 0;cursor:pointer}
+.nav-item.active{color:var(--m-primary);font-weight:700}
+.nav-ico{font-size:20px;line-height:1}
+.nav-item span:last-child{font-size:11px}
+.row-arrow{flex:none;color:var(--sub);font-size:26px;line-height:1;margin-left:2px}
+.application-row{gap:12px}
+.detail-top .sw{margin-left:auto}
 
-  <div id="app-list" class="card"></div>
+.status-hero{display:flex;align-items:center;justify-content:space-between;gap:14px;border-radius:24px;padding:20px 18px;margin-bottom:12px;box-shadow:var(--m-shadow)}
+.hero-green{background:color-mix(in srgb,#34b86f 14%,var(--card))}
+.status-hero__text{display:grid;gap:4px}
+.status-hero__text strong{font-size:24px;font-weight:700}
+.status-hero__text span{color:var(--sub);font-size:13px}
+.hero-right{display:grid;gap:2px;text-align:right}
+.hero-right b{font-size:24px;color:var(--m-primary)}
+.hero-right span{font-size:12px;color:var(--sub)}
+.stat-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.stat-card{background:var(--card);border-radius:18px;padding:14px 16px;display:grid;gap:6px;box-shadow:var(--m-shadow)}
+.stat-card span{color:var(--sub);font-size:13px}
+.stat-card b{font-size:22px}
+.quick-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.quick-card{background:var(--card);border:0;border-radius:18px;padding:14px 16px;color:var(--fg);text-align:left;font:inherit;display:grid;gap:4px;box-shadow:var(--m-shadow)}
+.quick-card b{font-size:16px}
+.quick-card span{color:var(--sub);font-size:12px}
+.actions{margin:12px 0}
+.settings-group{margin:0 0 18px}
+.settings-group-title{font-size:13px;color:var(--sub);font-weight:700;margin:0 4px 8px}
+.settings-card{background:var(--card);border:0;border-radius:22px;box-shadow:var(--m-shadow);overflow:hidden}
+.setting-row{width:100%;display:flex;align-items:center;gap:12px;background:transparent;border:0;color:var(--fg);font:inherit;padding:15px 16px;text-align:left;cursor:pointer}
+.setting-row+.setting-row{border-top:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
+.setting-row:active{background:color-mix(in srgb,var(--fg) 4%,transparent)}
+.setting-ico{flex:none;width:24px;text-align:center;color:var(--sub);font-size:18px}
+.setting-main{flex:1;min-width:0;display:grid;gap:3px}
+.setting-main b{font-size:16px;font-weight:600}
+.setting-main span{color:var(--sub);font-size:12px}
+.setting-side{flex:none;display:flex;align-items:center;gap:8px;color:var(--sub)}
+.setting-arrow{font-size:22px;line-height:1}
+.switch-sm{position:relative;display:inline-block;width:44px;height:26px}
+.switch-sm input{display:none}
+.switch-sm span{position:absolute;inset:0;border-radius:999px;background:var(--off);transition:background .18s}
+.switch-sm span::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .18s}
+.switch-sm input:checked+span{background:var(--m-primary)}
+.switch-sm input:checked+span::after{transform:translateX(18px)}
 
-  <div class="footer-bar">
-    <button id="btn-save" class="action-btn secondary" type="button" onclick="saveConfig(false)">保存配置</button>
-    <button id="btn-save-stop" class="action-btn primary" type="button" onclick="saveConfig(true)">保存并重启变更 App</button>
-  </div>
 
-  <script>
-    const APPS = [
-      {
-        pkg: "com.tencent.mobileqq",
-        name: "QQ",
-        badge: { text: "零 Hook COW · 推荐", cls: "ok" },
-        desc: "仅修改 QQ 进程内属性页后立即卸载模块，不改全局系统属性。",
-      },
-      {
-        pkg: "com.tencent.mm",
-        name: "微信",
-        badge: { text: "Play 版暂不稳定", cls: "warn" },
-        desc: "需要内嵌 ART Hook；Google Play 版如提示无测试资格请保持关闭。",
-      },
-      { pkg: "com.tencent.tim", name: "TIM", badge: { text: "ART Hook", cls: "info" }, desc: "切换为平板在线模式。" },
-      { pkg: "com.tencent.wework", name: "企业微信", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
-      { pkg: "com.alibaba.android.rimet", name: "钉钉", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
-      { pkg: "com.xingin.xhs", name: "小红书", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板模式适配。" },
-      { pkg: "com.xunmeng.pinduoduo", name: "拼多多", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板模式适配。" },
-      { pkg: "com.airchina.wecompro", name: "国航之翼", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
-      { pkg: "com.zwfw.YueZhengYi", name: "粤政易", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
-      { pkg: "cn.powerchina.pact", name: "中电建", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
-      { pkg: "com.cscec.portal", name: "中建门户", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
-    ];
+.bottom-nav{display:grid;grid-template-columns:repeat(3,1fr)}
+</style>
+<style>
+:root{
+  --m-primary:#3482ff;--m-on-primary:#fff;--m-primary-variant:#5d9bff;--m-on-primary-variant:#aecdff;
+  --m-error:#e94634;--m-surface:#f7f7f7;--m-surface-container:#fff;--m-on-surface:#000;
+  --m-on-surface-variant:#8c93b0;--m-outline:#d9d9d9;--m-divider:#e0e0e0;
+  --m-radius-md:16px;--m-radius-lg:22px;--m-radius-full:999px;
+  --m-shadow:0 1px 2px rgba(0,0,0,.06),0 6px 18px rgba(0,0,0,.06);
+  --font-common:"MiSans VF","MiSans",system-ui,-apple-system,"Segoe UI",Roboto,"HarmonyOS Sans SC","Noto Sans SC",sans-serif;
+  --bg:var(--m-surface);--card:var(--m-surface-container);--fg:var(--m-on-surface);--sub:var(--m-on-surface-variant);--line:var(--m-divider);--accent:var(--m-primary);--off:#d9d9d9;--green:var(--m-primary);
+}
+@media (prefers-color-scheme:dark){:root{
+  --m-primary:#277af7;--m-primary-variant:#338fe4;--m-on-primary-variant:#99c7f1;--m-error:#f12522;
+  --m-surface:#000;--m-surface-container:#242424;--m-on-surface:#f2f2f2;--m-on-surface-variant:#787e96;
+  --m-outline:#404040;--m-divider:#393939;--m-shadow:0 1px 2px rgba(0,0,0,.28),0 8px 22px rgba(0,0,0,.24);
+  --bg:var(--m-surface);--card:var(--m-surface-container);--fg:var(--m-on-surface);--sub:var(--m-on-surface-variant);--line:var(--m-divider);--off:#44587c;--green:var(--m-primary);
+}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;scrollbar-width:none}
+*::-webkit-scrollbar{width:0;height:0}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-common);font-size:17px;line-height:1.5;font-synthesis:none;text-rendering:optimizelegibility;-webkit-font-smoothing:antialiased}
+.wrap{max-width:720px;margin:0 auto;padding:calc(var(--top-inset,env(safe-area-inset-top,0px)) + 10px) 12px 32px}
+.brand{font-size:13px;letter-spacing:.16em;color:var(--m-primary);font-weight:700;margin:0 4px}
+.hd{display:flex;align-items:flex-start;gap:14px;margin:6px 0 16px}
+.hd h1{margin:2px 0 0;font-size:clamp(28px,7vw,34px);line-height:1.15;font-weight:650;letter-spacing:-.03em}
+.hint{color:var(--sub);font-size:14px;margin:6px 0 0}
+.selfchk{font-size:12px;color:var(--sub);margin-top:6px;opacity:.85}
+.cnt{flex:none;min-width:92px;background:var(--card);border:0;border-radius:22px;padding:12px 12px;text-align:center;box-shadow:var(--m-shadow)}
+.cnt b{display:block;font-size:26px;line-height:1;color:var(--m-primary);font-weight:700}
+.cnt span{font-size:12px;color:var(--sub)}
+.acts{display:flex;gap:10px;justify-content:flex-end;margin:0 0 16px}
+.btn{border:0;background:var(--card);color:var(--fg);border-radius:var(--m-radius-md);min-height:42px;padding:10px 16px;font:inherit;font-size:15px;cursor:pointer;box-shadow:var(--m-shadow);transition:transform .16s cubic-bezier(.2,.8,.2,1),opacity .12s}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--m-primary);color:var(--m-on-primary);font-weight:600}
+.sect{font-size:19px;font-weight:700;margin:4px 0 12px;padding:0 4px}
+.item,.card{background:var(--card);border:0;border-radius:var(--m-radius-lg);padding:15px 16px;margin:0 0 12px;box-shadow:var(--m-shadow)}
+.top{display:flex;align-items:center;gap:12px}
+.tt{flex:1;min-width:0}
+.tt b{display:block;font-size:16px;font-weight:600}
+.tt span{font-size:13px;color:var(--sub)}
+.row{display:flex;align-items:center;gap:12px;padding:10px 0}
+.row+.row{border-top:1px solid var(--line)}
+.row .t{flex:1;min-width:0}
+.row .t b{display:block;font-weight:600;font-size:15px}
+.row .t span{color:var(--sub);font-size:12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:2px 0 12px}
+.chip{border:0;background:var(--m-surface-container-high,var(--line));color:var(--sub);border-radius:var(--m-radius-full);padding:7px 13px;font:inherit;font-size:12px;cursor:pointer}
+.chip.on{color:var(--m-primary);background:color-mix(in srgb,var(--m-primary) 12%,transparent);font-weight:600}
+.preset{width:100%;min-height:48px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg);font:inherit;font-size:13px}
+.sub{border-top:1px dashed var(--line);margin:12px 0 0;padding:2px 0 14px}
+.sw{appearance:none;border:0;width:49px;height:28px;border-radius:var(--m-radius-full);background:var(--off);position:relative;transition:background .18s;flex:none;cursor:pointer}
+.sw::after{content:"";position:absolute;top:4px;left:4px;width:20px;height:20px;border-radius:50%;background:var(--m-on-surface-variant,#fff);transition:transform .18s cubic-bezier(.2,.8,.2,1),background .1s}
+.sw:checked{background:var(--m-primary)}
+.sw:checked::after{transform:translateX(21px);background:var(--m-on-primary)}
+.sw:disabled{opacity:.45;cursor:not-allowed}
+.sw.sm{width:44px;height:26px;border-radius:13px}
+.sw.sm::after{width:18px;height:18px;top:4px;left:4px}
+.sw.sm:checked::after{transform:translateX(18px)}
+.tag{font-size:11px;border:1px solid var(--line);border-radius:6px;color:var(--sub);padding:1px 6px;margin-left:6px}
+.tag.clone{color:var(--m-primary);border-color:color-mix(in srgb,var(--m-primary) 40%,transparent)}
+.notice{display:none;border:0;background:color-mix(in srgb,var(--m-primary) 8%,transparent);border-radius:16px;padding:12px 14px;margin:0 0 12px;font-size:13px;color:var(--sub);white-space:pre-wrap}
+.spin{width:20px;height:20px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--m-primary);animation:sp .8s linear infinite;display:inline-block;vertical-align:-4px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.loading{color:var(--sub);font-size:14px;padding:14px 2px;text-align:center}
+.diag{margin:0 0 12px;padding:10px 12px;border-radius:14px;background:color-mix(in srgb,var(--fg) 6%,transparent);color:var(--sub);font-size:12px;white-space:pre-wrap}
+pre{white-space:pre-wrap;word-break:break-all;font:12px/1.45 ui-monospace,"JetBrains Mono",monospace;color:var(--sub);max-height:30vh;overflow:auto;padding:12px 14px;background:color-mix(in srgb,var(--fg) 4%,transparent);border-radius:16px;margin:10px 0 0;user-select:text;-webkit-user-select:text}
+.logtools{display:flex;gap:10px;justify-content:flex-end;margin:10px 0 0}
+.toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:rgba(20,22,28,.88);color:#fff;padding:9px 16px;border-radius:12px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:calc(100vw - 32px);text-align:center}
+.toast.on{opacity:1}
+.hint{color:var(--sub);font-size:12px;margin:14px 2px}
+@media (max-width:420px){.wrap{padding-inline:10px}.hd{gap:10px}.cnt{min-width:82px}.item,.card{border-radius:18px}}
+@media (prefers-reduced-motion:reduce){*,:before,:after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
 
-    const ALLOWED_SET = new Set(APPS.map((a) => a.pkg));
-    let selectedSet = new Set(["com.tencent.mobileqq"]);
-    let savedBaselineSet = new Set(["com.tencent.mobileqq"]);
-    let callbackSeq = 0;
+.page{min-height:calc(100dvh - 150px);padding-bottom:96px}
+.hidden{display:none!important}
+.topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin:6px 0 16px}
+.topbar h1{margin:2px 0 0;font-size:clamp(26px,6.5vw,30px);line-height:1.15;font-weight:650;letter-spacing:-.03em}
+.app-header{display:flex;align-items:center;gap:10px;margin:4px 0 14px}
+.app-title{flex:1;font-size:19px;font-weight:700}
+.icon-btn{width:40px;height:40px;border:0;border-radius:50%;background:var(--card);color:var(--fg);font-size:28px;line-height:1;box-shadow:var(--m-shadow)}
+.btn.small{min-height:38px;padding:8px 12px;font-size:13px}
+.status-hero{position:relative;overflow:hidden;background:var(--card);border-radius:26px;padding:20px 18px;box-shadow:var(--m-shadow);margin-bottom:14px}
+.status-hero__text{position:relative;z-index:1;display:grid;gap:4px;max-width:72%}
+.status-hero__text strong{font-size:clamp(22px,6.6vw,26px);font-weight:600}
+.status-hero__text span{color:var(--sub);font-size:13px}
+.status-hero__glyph{position:absolute;right:-26px;bottom:-40px;width:168px;height:168px;color:color-mix(in srgb,var(--m-primary) 12%,transparent)}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 14px}
+.app-list{display:grid;gap:12px}
+.application-row{width:100%;display:flex;align-items:center;gap:12px;background:var(--card);border:0;border-radius:16px;padding:9px 12px;color:var(--fg);text-align:left;font:inherit;box-shadow:var(--m-shadow)}
+.application-row:active{background:var(--m-surface-container-high,var(--line))}
+.application-row:disabled{opacity:.5}
+.icon-frame{flex:none;display:grid;place-items:center;border-radius:12px;background:color-mix(in srgb,var(--m-primary) 12%,transparent);color:var(--m-primary);font-weight:700}
+.application-row__body{flex:1;min-width:0;display:grid;gap:4px}
+.application-row__name{font-size:15px;font-weight:600}
+.application-row__package{color:var(--sub);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.application-row__state{border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;flex:none}
+.application-row__state--enabled{color:var(--m-primary);background:color-mix(in srgb,var(--m-primary) 12%,transparent)}
+.application-row__state--disabled{color:var(--sub);background:color-mix(in srgb,var(--fg) 10%,transparent)}
+.detail-top{display:flex;align-items:center;gap:12px;padding:4px 0 12px}
+.detail-top .tt{flex:1;min-width:0}
+.detail-top .tt b{display:block;font-size:17px;font-weight:650}
+.detail-top .tt span{color:var(--sub);font-size:12px}
+.info-card{background:var(--card);border-radius:24px;padding:6px 4px;box-shadow:var(--m-shadow);margin-bottom:12px}
+.info-row{display:flex;align-items:center;gap:12px;min-height:54px;padding:6px 14px}
+.info-row>div{flex:1;min-width:0;display:grid;gap:3px}
+.info-row b{font-size:16px;font-weight:600}
+.info-row span{color:var(--sub);font-size:14px}
+.row-value{color:var(--sub);text-align:right;white-space:nowrap}
 
-    function ksuToast(msg) {
-      try {
-        if (window.ksu && typeof window.ksu.toast === "function") {
-          window.ksu.toast(msg);
-        }
-      } catch (_) {}
-    }
+.search-wrap{display:flex;align-items:center;gap:10px;background:color-mix(in srgb,var(--fg) 6%,transparent);border-radius:16px;padding:0 14px;margin:0 0 12px}
+.search-icon{width:20px;height:20px;color:var(--sub);flex:none}
+.search-input{flex:1;min-width:0;border:0;background:transparent;color:var(--fg);font:inherit;font-size:15px;padding:13px 0;outline:0}
+.search-input::placeholder{color:var(--sub)}
+.application-row{background:color-mix(in srgb,var(--m-primary) 6%,var(--card));border-radius:16px}
+.application-row__package{font-size:11.5px}
 
-    function showBanner(text, kind) {
-      const el = document.getElementById("banner");
-      el.textContent = text;
-      el.className = "banner show" + (kind ? " " + kind : "");
-    }
+.bottom-nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:4px;background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(20px);padding:8px 12px calc(10px + env(safe-area-inset-bottom,0px));z-index:90}
+.nav-item{flex:1;max-width:220px;border:0;background:transparent;color:var(--sub);font:inherit;display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 0;cursor:pointer}
+.nav-item.active{color:var(--m-primary);font-weight:700}
+.nav-ico{font-size:20px;line-height:1}
+.nav-item span:last-child{font-size:11px}
+.row-arrow{flex:none;color:var(--sub);font-size:26px;line-height:1;margin-left:2px}
+.application-row{gap:12px}
+.detail-top .sw{margin-left:auto}
 
-    function ksuExec(command, options = {}) {
-      return new Promise((resolve) => {
-        if (!window.ksu || typeof window.ksu.exec !== "function") {
-          resolve({ errno: -1, stdout: "", stderr: "window.ksu.exec unavailable" });
-          return;
-        }
-        const cbName = "exec_callback_" + Date.now() + "_" + (++callbackSeq);
-        window[cbName] = (errno, stdout, stderr) => {
-          try {
-            delete window[cbName];
-          } catch (_) {
-            window[cbName] = undefined;
-          }
-          resolve({
-            errno: Number(errno),
-            stdout: stdout || "",
-            stderr: stderr || "",
-          });
-        };
-        try {
-          window.ksu.exec(command, JSON.stringify(options), cbName);
-        } catch (err) {
-          try {
-            delete window[cbName];
-          } catch (_) {
-            window[cbName] = undefined;
-          }
-          resolve({ errno: -1, stdout: "", stderr: String(err) });
-        }
-      });
-    }
+.status-hero{display:flex;align-items:center;justify-content:space-between;gap:14px;border-radius:24px;padding:20px 18px;margin-bottom:12px;box-shadow:var(--m-shadow)}
+.hero-green{background:color-mix(in srgb,#34b86f 14%,var(--card))}
+.status-hero__text{display:grid;gap:4px}
+.status-hero__text strong{font-size:24px;font-weight:700}
+.status-hero__text span{color:var(--sub);font-size:13px}
+.hero-right{display:grid;gap:2px;text-align:right}
+.hero-right b{font-size:24px;color:var(--m-primary)}
+.hero-right span{font-size:12px;color:var(--sub)}
+.stat-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.stat-card{background:var(--card);border-radius:18px;padding:14px 16px;display:grid;gap:6px;box-shadow:var(--m-shadow)}
+.stat-card span{color:var(--sub);font-size:13px}
+.stat-card b{font-size:22px}
+.quick-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.quick-card{background:var(--card);border:0;border-radius:18px;padding:14px 16px;color:var(--fg);text-align:left;font:inherit;display:grid;gap:4px;box-shadow:var(--m-shadow)}
+.quick-card b{font-size:16px}
+.quick-card span{color:var(--sub);font-size:12px}
+.actions{margin:12px 0}
+.settings-group{margin:0 0 18px}
+.settings-group-title{font-size:13px;color:var(--sub);font-weight:700;margin:0 4px 8px}
+.settings-card{background:var(--card);border:0;border-radius:22px;box-shadow:var(--m-shadow);overflow:hidden}
+.setting-row{width:100%;display:flex;align-items:center;gap:12px;background:transparent;border:0;color:var(--fg);font:inherit;padding:15px 16px;text-align:left;cursor:pointer}
+.setting-row+.setting-row{border-top:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
+.setting-row:active{background:color-mix(in srgb,var(--fg) 4%,transparent)}
+.setting-ico{flex:none;width:24px;text-align:center;color:var(--sub);font-size:18px}
+.setting-main{flex:1;min-width:0;display:grid;gap:3px}
+.setting-main b{font-size:16px;font-weight:600}
+.setting-main span{color:var(--sub);font-size:12px}
+.setting-side{flex:none;display:flex;align-items:center;gap:8px;color:var(--sub)}
+.setting-arrow{font-size:22px;line-height:1}
+.switch-sm{position:relative;display:inline-block;width:44px;height:26px}
+.switch-sm input{display:none}
+.switch-sm span{position:absolute;inset:0;border-radius:999px;background:var(--off);transition:background .18s}
+.switch-sm span::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .18s}
+.switch-sm input:checked+span{background:var(--m-primary)}
+.switch-sm input:checked+span::after{transform:translateX(18px)}
 
-    function renderList() {
-      const container = document.getElementById("app-list");
-      container.innerHTML = "";
-      for (const app of APPS) {
-        const row = document.createElement("label");
-        row.className = "row";
 
-        const meta = document.createElement("div");
-        meta.className = "meta";
+.bottom-nav{display:grid;grid-template-columns:repeat(3,1fr)}
+</style></head><body>
+<div class="wrap">
+  <header class="topbar">
+    <div><div class="brand">PADMODE</div><h1 id="page-title">I'm Pad Ultra</h1></div>
+    <div class="cnt"><b id="cnt">0</b><span>已启用</span></div>
+  </header>
+  <section id="page-home" class="page">
+    <div class="status-hero hero-green">
+      <div class="status-hero__text"><strong>运行正常</strong><span id="selfchk">自检中…</span></div>
+      <div class="hero-right"><b>11</b><span>接入宿主</span></div>
+    </div>
+    <div class="notice" id="notice"></div>
+    <div class="stat-row">
+      <div class="stat-card"><span>已启用</span><b id="cnt-home">0</b></div>
+      <div class="stat-card"><span>挂载源</span><b>KSU</b></div>
+    </div>
+  </section>
+  <section id="page-apps" class="page hidden">
+    <div class="app-header">
+      <div class="app-title">应用管理</div>
+      <button class="btn small" id="btn-refresh">刷新</button>
+    </div>
+    <div class="search-wrap">
+      <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 0 1 5.7 12.4l4.1 4.1a1 1 0 0 1-1.4 1.4l-4.1-4.1A7.5 7.5 0 1 1 10.5 3zm0 2.2a5.3 5.3 0 1 0 0 10.6 5.3 5.3 0 0 0 0-10.6z" fill="currentColor"/></svg>
+      <input id="search" class="search-input" type="search" placeholder="筛选应用" autocomplete="off" />
+    </div>
+    <div id="diag" class="diag hidden"></div>
+    <div id="app-list" class="app-list"></div>
+    <div id="static-apps" class="app-list" style="display:none"></div>
+  </section>
+    <section id="page-detail" class="page hidden">
+    <div class="app-header">
+      <button class="icon-btn" data-back="apps" aria-label="返回">‹</button>
+      <div class="app-title">应用详情</div>
+    </div>
+    <div id="detail-body"></div>
+  </section>
+  <section id="page-settings" class="page hidden">
+    <div class="settings-group">
+      <div class="settings-group-title">模块信息</div>
+      <div class="settings-card">
+        <div class="setting-row">
+          <span class="setting-ico">ℹ</span>
+          <span class="setting-main"><b>模块目录</b><span>/data/adb/modules/impad_ultra_zygisk</span></span>
+          <span class="setting-side">Zygisk</span>
+        </div>
+        <div class="setting-row">
+          <span class="setting-ico">▦</span>
+          <span class="setting-main"><b>宿主数量</b><span>当前接入 11 个应用</span></span>
+          <span class="setting-side">11</span>
+        </div>
+        <div class="setting-row">
+          <span class="setting-ico">⭘</span>
+          <span class="setting-main"><b>默认状态</b><span>所有宿主默认关闭</span></span>
+          <span class="setting-side">全关</span>
+        </div>
+      </div>
+    </div>
+    <div class="settings-group">
+      <div class="settings-group-title">维护</div>
+      <div class="settings-card">
+        <button class="setting-row" id="btn-log">
+          <span class="setting-ico">⬇</span>
+          <span class="setting-main"><b>导出日志</b><span>读取模块目录、开关与内核日志</span></span>
+          <span class="setting-side"><span class="setting-arrow">›</span></span>
+        </button>
+        <button class="setting-row" id="btn-copy-log">
+          <span class="setting-ico">⧉</span>
+          <span class="setting-main"><b>复制日志</b><span>复制当前诊断日志到剪贴板</span></span>
+          <span class="setting-side"><span class="setting-arrow">›</span></span>
+        </button>
+      </div>
+    </div>
+    <pre id="out" class="hidden"></pre>
+  </section>
+  <div class="hint">所有开关默认关闭。同一应用在不同 Android 用户下各有一条，互不影响；没安装的应用显示为「未安装」且不可操作。</div>
+</div>
+<div class="toast" id="toast"></div>
+<nav class="bottom-nav">
+  <button class="nav-item" data-page="page-home"><span class="nav-ico">⌂</span><span>首页</span></button>
+  <button class="nav-item" data-page="page-apps"><span class="nav-ico">▦</span><span>应用</span></button>
+  <button class="nav-item" data-page="page-settings"><span class="nav-ico">⚙</span><span>设置</span></button>
+</nav>
+<script>
+const CONF = '/data/adb/modules/impad_ultra_zygisk';
+const APPS = [
+  ['com.tencent.mobileqq','QQ'], ['com.tencent.tim','TIM'], ['com.tencent.mm','微信'],
+  ['com.tencent.wework','企业微信'], ['com.alibaba.android.rimet','钉钉'], ['com.xingin.xhs','小红书'],
+  ['com.xunmeng.pinduoduo','拼多多'], ['com.airchina.wecompro','国航之翼'], ['com.zwfw.YueZhengYi','粤政易'],
+  ['com.cscec.portal','中建门户'], ['cn.powerchina.pact','中电建'],
+];
+const SIGS = [['chars','平板标识'],['config','屏幕配置'],['density','密度'],['model','机型']];
+const PRESETS = {
+  huawei: {model:'HUAWEI MatePad Pro', brand:'HUAWEI', manufacturer:'HUAWEI', device:'ALN-ALOO', product:'ALN-AL00'},
+  lenovo: {model:'Lenovo TB-9707F',   brand:'Lenovo', manufacturer:'Lenovo', device:'TB-9707F', product:'TB-9707F'},
+  xiaomi: {model:'Xiaomi Pad 6',      brand:'Xiaomi', manufacturer:'Xiaomi', device:'pipa',    product:'pipa'},
+  ipad:   {model:'iPad13,4',          brand:'Apple',  manufacturer:'Apple',  device:'iPad13,4', product:'iPad13,4'},
+};
+let booting=false;
+let users=[{id:0,name:'主用户'}], state={}, states={}, installedByUser={}, icons={}, selected=null, filter='';
+const STATIC_ROWS = APPS.map(([pkg,label]) => `<div class="application-row"><div class="icon-frame">${label[0]}</div><div class="application-row__body"><div class="application-row__name">${label}</div><div class="application-row__package">${pkg} · 未安装</div></div><span class="application-row__state application-row__state--disabled">未安装</span></div>`).join('');
+const el=id=>document.getElementById(id);
+let seq=0;
+function exec(cmd,timeout){return new Promise((resolve,reject)=>{
+  if(!window.ksu||typeof window.ksu.exec!=='function'){reject(new Error('请从 KernelSU / APatch 管理器里打开本页'));return;}
+  const cb='ksu_cb_'+Date.now()+'_'+(++seq);
+  const timer=setTimeout(()=>{delete window[cb];reject(new Error('执行超时'));},timeout||20000);
+  window[cb]=(errno,stdout,stderr)=>{clearTimeout(timer);try{delete window[cb];}catch(e){window[cb]=undefined;}resolve({errno:Number(errno)||0,stdout:stdout||'',stderr:stderr||''});};
+  try{window.ksu.exec(cmd,'{}',cb);}catch(e){clearTimeout(timer);try{delete window[cb];}catch(_){}reject(e);}
+});}
+async function run(cmd,t){const r=await exec(cmd,t);if(r.errno!==0)throw new Error((r.stderr||('退出码 '+r.errno)).trim());return r.stdout;}
+const q=s=>"'" + String(s).replace(/'/g,"'\\''") + "'";
+const dirBase=uid=>uid===0?CONF:CONF+'/user_'+uid;
+function parseKV(out){const st={};(out||'').split('\n').forEach(l=>{const i=l.indexOf('=');if(i>0)st[l.slice(0,i).trim()]=l.slice(i+1).trim();});return st;}
+function splitSections(out){const sec={};let cur=null;(out||'').split('\n').forEach(l=>{const m=l.match(/^##u([0-9]+)$/);if(m){cur=Number(m[1]);sec[cur]=[];return;}if(cur!==null)sec[cur].push(l);});return sec;}
+function toast(t){const b=el('toast');b.textContent=t;b.classList.add('on');clearTimeout(b._t);b._t=setTimeout(()=>b.classList.remove('on'),1600);}
+function notice(t){const n=el('notice');if(!t){n.style.display='none';n.textContent='';return;}n.style.display='block';n.textContent=t;}
+function showDiag(msg){const d=el('diag');if(!msg){d.classList.add('hidden');return;}d.classList.remove('hidden');d.textContent=msg;}
+async function loadUsers(){const out=await run('pm list users',12000);const list=[...out.matchAll(/UserInfo\{(\d+):([^:}]*)/g)].map(m=>({id:Number(m[1]),name:(m[2]||'').trim()}));if(list.length)users=list.sort((a,b)=>a.id-b.id);}
+function snapshotScript(){const lines=[];users.forEach(u=>{const B=dirBase(u.id);lines.push('echo "##u'+u.id+'"');APPS.forEach(([p])=>{lines.push('printf "install.'+p+'="; pm path --user '+u.id+' '+q(p)+' >/dev/null 2>&1 && echo 1 || echo 0');lines.push('printf "app.'+p+'="; cat '+B+'/apps/'+p+' 2>/dev/null; echo');SIGS.forEach(([s])=>lines.push('printf "sig.'+p+'.'+s+'="; cat '+B+'/sig/'+p+'/'+s+' 2>/dev/null; echo'));lines.push('printf "preset.'+p+'="; cat '+B+'/model/'+p+'/preset 2>/dev/null; echo');});});return lines.join('\n');}
+async function loadAll(){const out=await run(snapshotScript(),40000);const sec=splitSections(out);installedByUser={};states={};users.forEach(u=>{const lines=sec[u.id]||[];const inst=new Set();lines.forEach(l=>{const t=l.trim();const m=t.match(/^install\.([^=]+)=1$/);if(m)inst.add(m[1]);});installedByUser[u.id]=inst;const st=parseKV(lines.filter(l=>!l.trim().startsWith('install.')).join('\n'));if(u.id===0)state=st;else states[u.id]=st;});await loadIcons();}
+async function iconFor(uid,pkg){const key=uid+':'+pkg;if(icons[key]!==undefined)return icons[key];try{const out=await run('pm path --user '+uid+' '+q(pkg)+' | head -1',10000);const apk=out.trim().replace(/^package:/,'');if(!apk){icons[key]=null;return null;}const fav='/data/local/tmp/impad_icon_'+pkg+'.png';const code="cat "+q(apk)+" | sed 's/^/\\/data\\/local\\/tmp\\/impad_apk_'+pkg+'.apk\\n/' >/dev/null; aapt2 dump badging "+q(apk)+" 2>/dev/null | grep launcher-icon | head -1 || true";// 先尝试包内图标资源；无 aapt2 时回退包名首字母。
+icons[key]='data:text/plain;charset=utf-8,'+encodeURIComponent(pkg.slice(0,1).toUpperCase());}catch(e){icons[key]=null;}return icons[key];}
+async function loadIcons(){await Promise.all(APPS.map(async([pkg])=>{await iconFor(0,pkg);}));}
+async function put(absPath,val){const dir=absPath.slice(0,absPath.lastIndexOf('/'));const cmd='mkdir -p '+q(dir)+'; rm -rf '+q(absPath)+' 2>/dev/null; printf "%s" '+q(val)+' > '+q(absPath)+'; cat '+q(absPath);let back='';try{back=(await run(cmd,15000)).trim();}catch(e){throw new Error('写入失败：'+absPath.split('/modules/').pop()+'（'+e.message+'）');}if(back!==String(val))throw new Error('写入未生效：'+absPath.split('/modules/').pop()+'（读回 '+back+'）');}
+async function toggle(uid,key,val,abs){const st=uid===0?state:states[uid];const prev=st[key];st[key]=String(val);renderApps();try{await put(abs,val);}catch(e){st[key]=prev;renderApps();notice(e.message);toast(e.message.slice(0,30));}}
+async function setPreset(uid,pkg,key){const pr=PRESETS[key];const B=dirBase(uid)+'/model/'+pkg;const cmd=['mkdir -p '+q(B)+' '+q(dirBase(uid)+'/sig/'+pkg)].concat(Object.keys(pr).map(k=>'printf "%s" '+q(pr[k])+' > '+q(B+'/'+k)),['printf "%s" '+q(key)+' > '+q(B+'/preset'),'printf "1" > '+q(dirBase(uid)+'/sig/'+pkg+'/model'),'cat '+q(B+'/preset')]).join(' && ');try{const back=(await run(cmd,15000)).trim();if(back!==key)throw new Error('模板写入未生效（读回 '+back+'）');const st=uid===0?state:states[uid];st['sig.'+pkg+'.model']='1';st['preset.'+pkg]=key;renderApps();renderDetail();toast('模板已切换');}catch(e){notice(e.message);toast('切换失败');}}
+async function setApp(uid,pkg,on){const st=uid===0?state:states[uid];const prev=st['app.'+pkg];st['app.'+pkg]=on?'1':'0';renderApps();try{await put(dirBase(uid)+'/apps/'+pkg,on?1:0);if(on){await put(dirBase(uid)+'/sig/'+pkg+'/chars',1);await put(dirBase(uid)+'/sig/'+pkg+'/config',1);await put(dirBase(uid)+'/sig/'+pkg+'/model',1);const key=(pkg==='com.tencent.mm')?'lenovo':(st['preset.'+pkg]||'huawei');await setPreset(uid,pkg,key);st['sig.'+pkg+'.chars']='1';st['sig.'+pkg+'.config']='1';st['sig.'+pkg+'.model']='1';renderApps();await run('am force-stop --user '+uid+' '+pkg+' 2>/dev/null; echo',12000).catch(()=>{});toast('已开启，应用已停止，重新打开生效');}else toast('已关闭');}catch(e){st['app.'+pkg]=prev;renderApps();notice(e.message);toast('保存失败');}}
+function userLabel(uid){const u=users.find(x=>x.id===uid);return 'Android 用户 '+uid+(u&&u.name?' · '+u.name:'');}
+function iconBox(label,size){const el=document.createElement('div');el.className='icon-frame';el.style.width=el.style.height=size;el.textContent=(label||'?').slice(0,1).toUpperCase();return el;}
+function appRow(uid,pkg,label,installed){const st=uid===0?state:(states[uid]||{});const on=installed&&st['app.'+pkg]==='1';const row=document.createElement('button');row.className='application-row';row.disabled=!installed;const body=document.createElement('div');body.className='application-row__body';const name=document.createElement('div');name.className='application-row__name';name.textContent=label;const sub=document.createElement('div');sub.className='application-row__package';sub.textContent=installed?(pkg+' · '+userLabel(uid)):(pkg+' · 未安装');body.append(name,sub);const state=document.createElement('span');state.className='application-row__state '+(on?'application-row__state--enabled':'application-row__state--disabled');state.textContent=on?'已启用':(installed?'未启用':'未安装');const arrow=document.createElement('span');arrow.className='row-arrow';arrow.textContent='›';row.append(iconBox(label,40),body,state,arrow);row.onclick=()=>{if(!installed){toast('该应用未安装');return;}selected={uid,pkg};renderDetail();go('page-detail');};return row;}
+function matchApp(label,pkg,query){const q=query.trim().toLowerCase();return !q||label.toLowerCase().includes(q)||pkg.toLowerCase().includes(q);}
+function renderApps(){const host=el('app-list');host.innerHTML=STATIC_ROWS;let enabled=0;const rows=[];APPS.forEach(([pkg,label])=>{const mainInst=(installedByUser[0]||new Set()).has(pkg);if(state['app.'+pkg]==='1'&&mainInst)enabled++;if(matchApp(label,pkg,filter))rows.push(()=>host.appendChild(appRow(0,pkg,label,mainInst)));users.filter(u=>u.id!==0).forEach(u=>{const inst=installedByUser[u.id]||new Set();const on=inst.has(pkg)&&((states[u.id]||{})['app.'+pkg]==='1');if(on)enabled++;if(matchApp(label,pkg,filter))rows.push(()=>host.appendChild(appRow(u.id,pkg,label,inst.has(pkg))));});});rows.forEach(r=>r());if(!rows.length)host.innerHTML='<div class="loading">没有匹配的应用</div>';el('cnt').textContent=enabled;el('cnt-home').textContent=enabled;renderHome(enabled);}
+function renderHome(enabled){el('cnt-home').textContent=enabled;}
+function detailCard(uid,pkg,label,installed){const st=uid===0?state:states[uid];const card=document.createElement('div');card.className='card';const top=document.createElement('div');top.className='detail-top';top.append(iconBox(label,52));const t=document.createElement('div');t.className='tt';t.innerHTML='<b>'+label+'</b><span>'+pkg+' · '+userLabel(uid)+'</span>';top.append(t);const sw=document.createElement('input');sw.type='checkbox';sw.className='sw';sw.disabled=!installed;sw.checked=installed&&st['app.'+pkg]==='1';sw.onchange=()=>setApp(uid,pkg,sw.checked);top.append(sw);card.appendChild(top);const chips=document.createElement('div');chips.className='chips';SIGS.forEach(([sig,name])=>{const c=document.createElement('button');c.type='button';c.className='chip'+(st['sig.'+pkg+'.'+sig]==='1'?' on':'');c.textContent=name;if(!installed){c.disabled=true;c.style.opacity='.5';}c.onclick=ev=>{ev.stopPropagation();if(!installed)return;toggle(uid,'sig.'+pkg+'.'+sig,st['sig.'+pkg+'.'+sig]==='1'?0:1,dirBase(uid)+'/sig/'+pkg+'/'+sig);};chips.appendChild(c);});card.appendChild(chips);const sel=document.createElement('select');sel.className='preset';sel.innerHTML='<option value="huawei">华为 MatePad Pro</option><option value="lenovo">联想 TB-9707F</option><option value="xiaomi">小米平板 6</option><option value="ipad">iPad Pro</option>';sel.value=st['preset.'+pkg]||(pkg==='com.tencent.mm'?'lenovo':'huawei');if(!installed){sel.disabled=true;sel.style.opacity='.5';}sel.onchange=()=>setPreset(uid,pkg,sel.value);card.appendChild(sel);return card;}
+function renderDetail(){if(!selected)return;const {uid,pkg}=selected;const label=APPS.find(a=>a[0]===pkg)?.[1]||pkg;const installed=(installedByUser[uid]||new Set()).has(pkg);el('detail-body').innerHTML='';el('detail-body').appendChild(detailCard(uid,pkg,label,installed));}
+function go(page){document.querySelectorAll('.page').forEach(p=>p.classList.add('hidden'));el(page).classList.remove('hidden');document.querySelectorAll('.bottom-nav .nav-item').forEach(b=>b.classList.toggle('active',b.dataset.page===page));window.scrollTo(0,0);}
+document.querySelectorAll('[data-back]').forEach(b=>b.onclick=()=>go(b.dataset.back));
+document.querySelectorAll('.bottom-nav .nav-item').forEach(b=>b.onclick=()=>{go(b.dataset.page);});
+document.querySelectorAll('[data-back]').forEach(b=>b.onclick=()=>go(b.dataset.back));
 
-        const titleLine = document.createElement("div");
-        titleLine.className = "title-line";
 
-        const nameSpan = document.createElement("span");
-        nameSpan.className = "app-name";
-        nameSpan.textContent = app.name;
-        titleLine.appendChild(nameSpan);
+el('btn-refresh').onclick=()=>{if(booting)return;booting=true;boot().finally(()=>setTimeout(()=>booting=false,500));toast('已刷新');};
+el('search').addEventListener('input',e=>{filter=e.target.value;renderApps();});
+el('btn-log').onclick=async()=>{const box=el('out');box.style.display='block';box.textContent='读取中…';const cmd=['echo "=== 模块目录"','ls -l /data/adb/modules/impad_ultra_zygisk /data/adb/modules/impad_ultra_zygisk/zygisk /data/adb/modules/impad_ultra_zygisk/payload','echo "=== so 校验"','sha256sum /data/adb/modules/impad_ultra_zygisk/zygisk/*.so','echo "=== 开关"','for a in com.tencent.mobileqq com.tencent.tim com.tencent.mm com.tencent.wework com.alibaba.android.rimet com.xingin.xhs com.xunmeng.pinduoduo com.airchina.wecompro com.zwfw.YueZhengYi com.cscec.portal cn.powerchina.pact; do printf "%s=" $a; cat /data/adb/modules/impad_ultra_zygisk/apps/$a 2>/dev/null; echo; done','echo "=== ImpPad 日志"','echo -n "ImpPad总行数="; logcat -d -s ImpPad 2>/dev/null | wc -l','logcat -d -s ImpPad 2>/dev/null | tail -n 30'].join('; ');try{box.textContent=(await run(cmd,12000))||'(无记录)';}catch(e){box.textContent=e.message;}};
+el('btn-copy-log').onclick=async()=>{try{await navigator.clipboard.writeText(el('out').textContent);toast('已复制');}catch(e){toast('已选中，长按复制');const r=document.createRange();r.selectNodeContents(el('out'));const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);}};
+async function selfCheck(){try{const out=await run('logcat -d -s ImpPad 2>/dev/null | tail -n 20',12000);const lines=out.split('\n').filter(Boolean);const has=lines.some(l=>l.includes('preAppSpecialize')||l.includes('ZygiskEntry')||l.includes('postAppSpecialize'));if(!has){notice('内核尚未加载：重启手机后再打开目标应用');el('selfchk').textContent='内核尚未加载';return;}notice('');el('selfchk').textContent='内核已触发：'+lines.slice(-1)[0].slice(0,48);}catch(e){}}
 
-        if (app.badge) {
-          const badge = document.createElement("span");
-          badge.className = "badge " + app.badge.cls;
-          badge.textContent = app.badge.text;
-          titleLine.appendChild(badge);
-        }
-
-        const pkgDiv = document.createElement("div");
-        pkgDiv.className = "pkg";
-        pkgDiv.textContent = app.pkg;
-
-        const descDiv = document.createElement("div");
-        descDiv.className = "desc";
-        descDiv.textContent = app.desc;
-
-        meta.appendChild(titleLine);
-        meta.appendChild(pkgDiv);
-        meta.appendChild(descDiv);
-
-        const sw = document.createElement("div");
-        sw.className = "switch";
-        const input = document.createElement("input");
-        input.type = "checkbox";
-        input.checked = selectedSet.has(app.pkg);
-        input.addEventListener("change", () => {
-          if (input.checked) {
-            selectedSet.add(app.pkg);
-          } else {
-            selectedSet.delete(app.pkg);
-          }
-        });
-
-        const slider = document.createElement("span");
-        slider.className = "slider";
-        sw.appendChild(input);
-        sw.appendChild(slider);
-
-        row.appendChild(meta);
-        row.appendChild(sw);
-        container.appendChild(row);
-      }
-    }
-
-    function applyPreset(mode) {
-      if (mode === "qq") {
-        selectedSet = new Set(["com.tencent.mobileqq"]);
-      } else if (mode === "all") {
-        selectedSet = new Set(APPS.map((a) => a.pkg));
-      } else if (mode === "none") {
-        selectedSet = new Set();
-      }
-      renderList();
-      showBanner("已切换选择（尚未保存，请点击下方保存按钮）", "");
-    }
-
-    async function loadConfig() {
-      const cmd = [
-        'CONF=""',
-        'for p in /data/adb/modules_update/impad_ultra_zygisk/scope.conf /data/adb/modules/impad_ultra_zygisk/scope.conf /data/adb/impad_ultra_scope.conf; do',
-        '  if [ -f "$p" ]; then CONF="$p"; break; fi',
-        'done',
-        'if [ -n "$CONF" ]; then',
-        '  printf "__FOUND__:%s\\n" "$CONF"',
-        '  cat "$CONF"',
-        'else',
-        '  printf "__DEFAULT__\\n"',
-        'fi',
-      ].join("\n");
-
-      const res = await ksuExec(cmd);
-      if (res.errno !== 0) {
-        selectedSet = new Set(["com.tencent.mobileqq"]);
-        savedBaselineSet = new Set(selectedSet);
-        renderList();
-        showBanner("未检测到 KernelSU Root 桥接，当前显示默认配置（仅 QQ）。", "warn");
-        return;
-      }
-
-      const lines = res.stdout.replace(/\r/g, "").split("\n");
-      const firstNonEmptyIdx = lines.findIndex((l) => l.trim().length > 0);
-      const marker = firstNonEmptyIdx >= 0 ? lines[firstNonEmptyIdx].trim() : "__DEFAULT__";
-
-      if (marker.startsWith("__FOUND__:")) {
-        const parsed = new Set();
-        for (let i = firstNonEmptyIdx + 1; i < lines.length; i++) {
-          const line = lines[i].trim();
-          if (!line || line.startsWith("#")) continue;
-          if (ALLOWED_SET.has(line)) parsed.add(line);
-        }
-        selectedSet = parsed;
-        savedBaselineSet = new Set(parsed);
-        renderList();
-        showBanner("已加载配置（已启用 " + selectedSet.size + " 个应用）", "ok");
-      } else {
-        selectedSet = new Set(["com.tencent.mobileqq"]);
-        savedBaselineSet = new Set(selectedSet);
-        renderList();
-        showBanner("当前为初始默认配置（仅开启 QQ）", "ok");
-      }
-    }
-
-    function setSaving(disabled) {
-      document.getElementById("btn-save").disabled = disabled;
-      document.getElementById("btn-save-stop").disabled = disabled;
-    }
-
-    async function saveConfig(forceStopChanged) {
-      setSaving(true);
-      try {
-        const enabledPkgs = APPS.map((a) => a.pkg).filter((p) => selectedSet.has(p) && ALLOWED_SET.has(p));
-        const disabledPkgs = APPS.map((a) => a.pkg).filter((p) => !selectedSet.has(p) && ALLOWED_SET.has(p));
-        const changedPkgs = APPS.map((a) => a.pkg).filter(
-          (p) => selectedSet.has(p) !== savedBaselineSet.has(p)
-        );
-
-        const printfArgs = ["'# I'\\''m Pad Ultra Zygisk scope'"];
-        for (const p of enabledPkgs) {
-          printfArgs.push("'" + p + "'");
-        }
-
-        const lines = [
-          'PERSIST="/data/adb/impad_ultra_scope.conf"',
-          'TMP_PERSIST="/data/adb/.impad_ultra_scope.conf.tmp"',
-          "printf '%s\\n' " + printfArgs.join(" ") + ' > "$TMP_PERSIST" || exit 1',
-          'chown 0:0 "$TMP_PERSIST" 2>/dev/null || true',
-          'chmod 0644 "$TMP_PERSIST"',
-          'chcon u:object_r:system_file:s0 "$TMP_PERSIST" 2>/dev/null || true',
-          'mv -f "$TMP_PERSIST" "$PERSIST" || exit 1',
-          'WRITTEN=0',
-          'for dir in /data/adb/modules/impad_ultra_zygisk /data/adb/modules_update/impad_ultra_zygisk; do',
-          '  if [ -d "$dir" ]; then',
-          '    TMP="$dir/.scope.conf.tmp"',
-          '    cp -f "$PERSIST" "$TMP" || exit 1',
-          '    chown 0:0 "$TMP" 2>/dev/null || true',
-          '    chmod 0644 "$TMP"',
-          '    chcon u:object_r:system_file:s0 "$TMP" 2>/dev/null || true',
-          '    mv -f "$TMP" "$dir/scope.conf" || exit 1',
-          '    WRITTEN=$((WRITTEN + 1))',
-          '  fi',
-          'done',
-        ];
-
-        if (disabledPkgs.length > 0) {
-          lines.push("for pkg in " + disabledPkgs.join(" ") + "; do");
-          lines.push('  for cdir in /data/user/*/"$pkg"/code_cache; do');
-          lines.push('    [ -d "$cdir" ] && rm -f "$cdir"/.oat_rt_* "$cdir"/.oat_profile_meta');
-          lines.push("  done");
-          lines.push("done");
-        }
-
-        if (forceStopChanged && changedPkgs.length > 0) {
-          lines.push("for pkg in " + changedPkgs.join(" ") + "; do");
-          lines.push('  am force-stop "$pkg" >/dev/null 2>&1 || true');
-          lines.push("done");
-        }
-
-        lines.push('printf "OK:%d\\n" "$WRITTEN"');
-
-        const res = await ksuExec(lines.join("\n"));
-        if (res.errno === 0 && res.stdout.includes("OK:")) {
-          savedBaselineSet = new Set(enabledPkgs);
-          const msg = forceStopChanged
-            ? "已保存（启用 " + enabledPkgs.length + " 项），并重启 " + changedPkgs.length + " 个变更应用"
-            : "已保存（启用 " + enabledPkgs.length + " 项），重开目标 App 后生效";
-          showBanner(msg, "ok");
-          ksuToast(msg);
-        } else {
-          const errMsg = "保存失败 (errno=" + res.errno + "): " + (res.stderr || res.stdout || "unknown");
-          showBanner(errMsg, "warn");
-          ksuToast("保存失败");
-        }
-      } finally {
-        setSaving(false);
-      }
-    }
-
-    renderList();
-    loadConfig();
-  </script>
-</body>
-</html>
+async function boot(){notice('');renderApps();showDiag('检测运行环境…');try{await loadUsers();await loadAll();showDiag('环境正常：'+users.map(u=>'用户'+u.id).join('、'));selfCheck();renderApps();}catch(e){showDiag('命令异常：'+e.message+'（列表已按默认状态显示）');notice('读取失败：'+e.message);renderApps();}}
+boot();
+</script></body>

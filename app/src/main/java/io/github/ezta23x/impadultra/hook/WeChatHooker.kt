@@ -22,7 +22,7 @@ internal class WeChatHooker : AppHooker {
     }
 
     override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
-        param.packageName.contains("com.tencent.mm")
+        param.packageName == "com.tencent.mm"
 
     override fun hook(
         module: XposedModule,
